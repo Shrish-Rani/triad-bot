@@ -5,10 +5,10 @@ import {
   ComposedChart,
   Line,
   ResponsiveContainer,
+  Scatter,
   Tooltip,
   XAxis,
   YAxis,
-  ReferenceDot,
 } from "recharts";
 import type { Candle, TradeSignal } from "@/lib/types";
 import { formatDate, formatPrice } from "@/lib/format";
@@ -25,8 +25,8 @@ export function PriceChart({ candles, signals }: Props) {
     return {
       time: c.time,
       close: c.close,
-      buy: s?.side === "buy" ? c.close : null,
-      sell: s?.side === "sell" ? c.close : null,
+      buy: s?.side === "buy" ? c.close : undefined,
+      sell: s?.side === "sell" ? c.close : undefined,
     };
   });
 
@@ -59,7 +59,10 @@ export function PriceChart({ candles, signals }: Props) {
               fontSize: 12,
             }}
             labelFormatter={(v) => formatDate(Number(v))}
-            formatter={(value) => [formatPrice(Number(value)), "Close"]}
+            formatter={(value, name) => [
+              formatPrice(Number(value)),
+              name === "close" ? "Close" : String(name),
+            ]}
           />
           <Line
             type="monotone"
@@ -69,32 +72,8 @@ export function PriceChart({ candles, signals }: Props) {
             dot={false}
             isAnimationActive={false}
           />
-          {data.map((d) =>
-            d.buy != null ? (
-              <ReferenceDot
-                key={`b-${d.time}`}
-                x={d.time}
-                y={d.buy}
-                r={5}
-                fill="#0f766e"
-                stroke="#ecfdf5"
-                strokeWidth={2}
-              />
-            ) : null,
-          )}
-          {data.map((d) =>
-            d.sell != null ? (
-              <ReferenceDot
-                key={`s-${d.time}`}
-                x={d.time}
-                y={d.sell}
-                r={5}
-                fill="#c2410c"
-                stroke="#fff7ed"
-                strokeWidth={2}
-              />
-            ) : null,
-          )}
+          <Scatter dataKey="buy" fill="#0f766e" r={5} isAnimationActive={false} />
+          <Scatter dataKey="sell" fill="#c2410c" r={5} isAnimationActive={false} />
         </ComposedChart>
       </ResponsiveContainer>
     </div>

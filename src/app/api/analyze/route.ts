@@ -1,8 +1,5 @@
 import { NextRequest, NextResponse } from "next/server";
-import { loadCandles } from "@/lib/market-data";
-import { computeIndicators } from "@/lib/indicators";
-import { generateSignals, latestSignalSummary } from "@/lib/strategy";
-import { runBacktest } from "@/lib/backtest";
+import { analyzeMarket } from "@/lib/analyze";
 import {
   DEFAULT_PARAMS,
   type MarketSymbol,
@@ -14,8 +11,7 @@ export async function GET(req: NextRequest) {
   const symbol = (sp.get("symbol") ?? "BTCUSDT") as MarketSymbol;
   const interval = (sp.get("interval") ?? "4h") as "1h" | "4h" | "1d";
 
-  const params: StrategyParams = {
-    ...DEFAULT_PARAMS,
+  const params: Partial<StrategyParams> = {
     rsiPeriod: num(sp.get("rsiPeriod"), DEFAULT_PARAMS.rsiPeriod),
     rsiOversold: num(sp.get("rsiOversold"), DEFAULT_PARAMS.rsiOversold),
     rsiOverbought: num(sp.get("rsiOverbought"), DEFAULT_PARAMS.rsiOverbought),
@@ -39,29 +35,8 @@ export async function GET(req: NextRequest) {
     minConfluence: num(sp.get("minConfluence"), DEFAULT_PARAMS.minConfluence),
   };
 
-  const { candles, source } = await loadCandles(symbol, interval, 240);
-  const series = computeIndicators(candles, params);
-  const signals = generateSignals(series, params);
-  const latest = latestSignalSummary(series, params);
-  const backtest = runBacktest(candles, params);
-
-  return NextResponse.json({
-    symbol,
-    interval,
-    source,
-    params,
-    candles,
-    series,
-    signals,
-    latest,
-    backtest: {
-      ...backtest,
-      profitFactor:
-        backtest.profitFactor === Infinity
-          ? null
-          : Number(backtest.profitFactor.toFixed(2)),
-    },
-  });
+  const payload = await analyzeMarket({ symbol, interval, params });
+  return NextResponse.json(payload);
 }
 
 function num(value: string | null, fallback: number) {

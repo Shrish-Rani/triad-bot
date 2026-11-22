@@ -14,6 +14,9 @@ function seededRandom(seed: number) {
   };
 }
 
+/** Fixed end time so demo series stay cache/prerender friendly */
+const DEMO_END_MS = Date.UTC(2026, 10, 22, 21, 0, 0);
+
 /** Deterministic synthetic OHLCV for offline demos */
 export function generateDemoCandles(
   count = 240,
@@ -22,8 +25,7 @@ export function generateDemoCandles(
 ): Candle[] {
   const rand = seededRandom(seed);
   const step = INTERVAL_MS[interval];
-  const now = Date.now();
-  const start = now - count * step;
+  const start = DEMO_END_MS - count * step;
 
   let price = 42000 + rand() * 8000;
   const candles: Candle[] = [];
@@ -115,9 +117,4 @@ export async function loadCandles(
   };
 }
 
-export const SYMBOL_OPTIONS: { value: MarketSymbol; label: string }[] = [
-  { value: "BTCUSDT", label: "BTC / USDT" },
-  { value: "ETHUSDT", label: "ETH / USDT" },
-  { value: "SOLUSDT", label: "SOL / USDT" },
-  { value: "DEMO", label: "Demo series" },
-];
+export { SYMBOL_OPTIONS } from "./symbols";
