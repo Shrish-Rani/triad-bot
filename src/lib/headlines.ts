@@ -98,11 +98,17 @@ function tone(title: string): "bad" | "good" | "neutral" {
   return "neutral";
 }
 
+const FRESH_MS = 16 * 60 * 60 * 1000;
+
 export function readNews(company: Company, headlines: Headline[], now = Date.now()): NewsRead {
   const needles = nameNeedles(company);
-  const cutoff = now - 21 * 24 * 60 * 60 * 1000;
   const relevant = headlines
-    .filter((h) => h.time >= cutoff && mentions(h.title, needles))
+    .filter(
+      (h) =>
+        h.time <= now + 5 * 60_000 &&
+        now - h.time <= FRESH_MS &&
+        mentions(h.title, needles),
+    )
     .sort((a, b) => b.time - a.time);
 
   const adverse = relevant.find((h) => tone(h.title) === "bad") ?? null;

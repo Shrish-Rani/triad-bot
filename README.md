@@ -1,6 +1,6 @@
 # TRIAD — S&P 500 weekly book
 
-Paper-trading book for every current S&P 500 company. It buys only when the weekly **RSI**, **True Strength Index**, and **Stochastic RSI** are lined up at the historical lows that came before past rallies, and the monthly readings are still depressed. It sells once a position is up about 5% from the entry, or when a fresh damaging headline shows up. It does not wait for the absolute high.
+Paper-trading book for every current S&P 500 company. Each live buy is $1,000 at Yahoo Finance's last trade, and only when at least two of **RSI**, **True Strength Index**, and **Stochastic RSI** are at a relative low on a 2-week, 1-month, or 1-year window. It sells that lot at about +5%, or sooner if a headline from the last 16 hours is damaging. Positions and completed orders are the live paper book. They are not a historical backtest, and a fill is never dated after the trade.
 
 True Strength Index here is William Blau's double-smoothed momentum (`TSI = 100 × EMA(EMA(momentum)) / EMA(EMA(|momentum|))`), not a trend-strength score.
 

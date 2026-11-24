@@ -1,8 +1,11 @@
 import { analyzeBook, refineTradesWithHourly, type BookParams, type BookResult } from "./book";
 import { readNews, type NewsRead } from "./headlines";
+import { liveSetup } from "./live-signal";
+import { fetchFreshNews } from "./newsfeed";
+import { reconcilePaper } from "./paper";
 import { findCompany, loadSp500, type Company } from "./sp500";
 import type { Candle } from "./types";
-import { fetchChart, fetchHeadlines, type Headline, type LiveQuote } from "./yahoo";
+import { fetchChart, type Headline, type LiveQuote } from "./yahoo";
 
 export type LeaderRow = {
   symbol: string;
@@ -64,21 +67,65 @@ async function loadMarket(company: Company): Promise<MarketSnap | null> {
   if (hit && Date.now() - hit.at < MARKET_TTL_MS) return hit;
   const [chart, headlines] = await Promise.all([
     fetchChart(company.yahoo, "1d", "5y"),
-    fetchHeadlines(company.yahoo),
+    fetchFreshNews(company),
   ]);
   if (!chart || chart.candles.length < 80) return hit ?? null;
+  const now = Date.now() + 60_000;
   const snap: MarketSnap = {
     at: Date.now(),
-    quote: chart.quote,
-    daily: chart.candles,
+    quote: chart.quote
+      ? {
+          ...chart.quote,
+          time: Math.min(chart.quote.time, Date.now()),
+        }
+      : null,
+    daily: chart.candles.filter((candle) => candle.time <= now),
     headlines,
   };
   marketCache.set(company.symbol, snap);
   return snap;
 }
 
-function toRow(company: Company, snap: MarketSnap, params: BookParams): LeaderRow {
-  const news = readNews(company, snap.headlines, snap.quote?.time ?? Date.now());
+async function toRow(company: Company, snap: MarketSnap, params: BookParams): Promise<LeaderRow> {
+  const news = readNews(company, snap.headlines, Date.now());
+  const setup = liveSetup(snap.daily);
+  const price = snap.quote?.price ?? snap.daily[snap.daily.length - 1]?.close ?? null;
+  const priceTime = snap.quote?.time ?? snap.daily[snap.daily.length - 1]?.time ?? Date.now();
+  let action: BookResult["action"] = "hold";
+  let reasons = [setup.reason];
+  let openPnlPct: number | null = null;
+  if (price != null) {
+    const paper = await reconcilePaper({
+      symbol: company.symbol,
+      name: company.name,
+      price,
+      priceTime,
+      profitPct: params.profitPct,
+      stopPct: params.stopPct,
+      setup,
+      news,
+    });
+    if (paper.state === "opened") action = "buy";
+    else if (paper.state === "open") action = "hold";
+    else if (paper.state === "closed") action = "sell";
+    else if (paper.state === "avoid") action = "avoid";
+    if (paper.order && (paper.state === "opened" || paper.state === "open")) {
+      openPnlPct = (price / paper.order.entryPrice - 1) * 100;
+      reasons = [
+        `Bought at $${paper.order.entryPrice.toFixed(2)}.`,
+        paper.order.reason,
+      ];
+    } else if (paper.order && paper.state === "closed") {
+      reasons = [
+        `Sold at $${paper.order.exitPrice?.toFixed(2)} after buying at $${paper.order.entryPrice.toFixed(2)}.`,
+        paper.order.reason,
+      ];
+    } else if (paper.state === "avoid" && news.headline) {
+      reasons = [
+        `${setup.reason} Not bought — damaging headline: ${news.headline.title}`,
+      ];
+    }
+  }
   const book = analyzeBook(
     snap.daily,
     news,
@@ -89,11 +136,11 @@ function toRow(company: Company, snap: MarketSnap, params: BookParams): LeaderRo
     symbol: company.symbol,
     name: company.name,
     sector: company.sector,
-    price: snap.quote?.price ?? snap.daily[snap.daily.length - 1]?.close ?? null,
-    priceTime: snap.quote?.time ?? snap.daily[snap.daily.length - 1]?.time ?? null,
+    price,
+    priceTime,
     changePct: snap.quote?.changePct ?? null,
-    action: book.action,
-    reasons: book.reasons,
+    action,
+    reasons,
     newsStatus: news.status,
     headline: news.headline?.title ?? null,
     headlineTime: news.headline?.time ?? null,
@@ -101,7 +148,7 @@ function toRow(company: Company, snap: MarketSnap, params: BookParams): LeaderRo
     endingValue: book.endingValue,
     tradeCount: book.trades.filter((t) => t.closed).length,
     winRate: book.winRate,
-    openPnlPct: book.openPnlPct,
+    openPnlPct,
   };
 }
 
@@ -140,7 +187,7 @@ export async function scanSymbols(
       });
       continue;
     }
-    rows.push(toRow(item.company, item.snap, params));
+    rows.push(await toRow(item.company, item.snap, params));
   }
   rows.sort((a, b) => b.totalReturnPct - a.totalReturnPct);
   return {
