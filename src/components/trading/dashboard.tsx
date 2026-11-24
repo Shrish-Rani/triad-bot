@@ -1,388 +1,597 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
-import {
-  Activity,
-  ArrowDownRight,
-  ArrowUpRight,
-  Loader2,
-  RefreshCw,
-} from "lucide-react";
-import { Button } from "@/components/ui/button";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { Loader2, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
 import { Slider } from "@/components/ui/slider";
+import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { SYMBOL_OPTIONS } from "@/lib/symbols";
-import {
-  DEFAULT_PARAMS,
-  type MarketSymbol,
-  type StrategyParams,
-} from "@/lib/types";
-import { formatPct, formatPrice, formatTime } from "@/lib/format";
-import { PriceChart } from "./price-chart";
-import { IndicatorCharts } from "./indicator-charts";
+import { formatExactEt, formatDayEt } from "@/lib/time";
 import { EquityChart } from "./equity-chart";
-import type { AnalyzeResponse } from "./types";
+import { IndicatorCharts } from "./indicator-charts";
+import { PriceChart } from "./price-chart";
+import type { Candle, TradeSignal } from "@/lib/types";
 
-const INTERVALS = [
-  { value: "1h", label: "1H" },
-  { value: "4h", label: "4H" },
-  { value: "1d", label: "1D" },
-] as const;
+type Action = "buy" | "sell" | "hold" | "avoid";
 
-type Props = {
-  initialData: AnalyzeResponse;
+type LeaderRow = {
+  symbol: string;
+  name: string;
+  sector: string;
+  price: number | null;
+  priceTime: number | null;
+  changePct: number | null;
+  action: Action;
+  reasons: string[];
+  newsStatus: "clear" | "adverse" | "quiet" | "unknown";
+  headline: string | null;
+  headlineTime: number | null;
+  totalReturnPct: number;
+  endingValue: number;
+  tradeCount: number;
+  winRate: number | null;
+  openPnlPct: number | null;
 };
 
-export function TradingDashboard({ initialData }: Props) {
-  const [symbol, setSymbol] = useState<MarketSymbol>(initialData.symbol);
-  const [interval, setInterval] = useState<"1h" | "4h" | "1d">(
-    (initialData.interval as "1h" | "4h" | "1d") || "4h",
-  );
-  const [params, setParams] = useState<StrategyParams>(initialData.params);
-  const [data, setData] = useState<AnalyzeResponse>(initialData);
+type Board = {
+  rows: LeaderRow[];
+  scannedAt: number;
+  failed: number;
+  universe: number;
+  profitPct: number;
+  stopPct: number | null;
+};
+
+type Trade = {
+  entryTime: number;
+  exitTime: number;
+  entryPrice: number;
+  exitPrice: number;
+  pnlPct: number;
+  pnl: number;
+  closed: boolean;
+  exitReason: "profit" | "stop" | "news" | "open";
+};
+
+type Detail = {
+  company: { symbol: string; name: string; sector: string };
+  quote: { price: number; time: number; changePct: number | null } | null;
+  news: {
+    status: "clear" | "adverse" | "quiet";
+    headline: { title: string; publisher: string; time: number; link: string } | null;
+    relevant: { title: string; publisher: string; time: number; link: string }[];
+  };
+  action: Action;
+  reasons: string[];
+  thresholds: { rsi: number | null; tsi: number | null; stochK: number | null };
+  totalReturnPct: number;
+  endingValue: number;
+  winRate: number | null;
+  maxDrawdownPct: number;
+  trades: Trade[];
+  weekly: {
+    time: number;
+    close: number;
+    rsi: number | null;
+    tsi: number | null;
+    tsiSignal: number | null;
+    stochK: number | null;
+    stochD: number | null;
+  }[];
+  daily: Candle[];
+};
+
+type Filter = "all" | "buy" | "avoid" | "open";
+
+export function TradingDashboard() {
+  const [profit, setProfit] = useState(5);
+  const [stopOn, setStopOn] = useState(false);
+  const [stop, setStop] = useState(8);
+  const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState(false);
+  const [loading, setLoading] = useState(true);
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<Filter>("all");
+  const [selected, setSelected] = useState<string | null>(null);
+  const [detail, setDetail] = useState<Detail | null>(null);
+  const [detailError, setDetailError] = useState<string | null>(null);
+  const [detailLoading, setDetailLoading] = useState(false);
+  const runId = useRef(0);
 
-  const query = useMemo(() => {
-    const q = new URLSearchParams({
-      symbol,
-      interval,
-      rsiPeriod: String(params.rsiPeriod),
-      rsiOversold: String(params.rsiOversold),
-      rsiOverbought: String(params.rsiOverbought),
-      tsiLong: String(params.tsiLong),
-      tsiShort: String(params.tsiShort),
-      tsiSignalPeriod: String(params.tsiSignalPeriod),
-      stochRsiPeriod: String(params.stochRsiPeriod),
-      stochKPeriod: String(params.stochKPeriod),
-      stochDPeriod: String(params.stochDPeriod),
-      stochOversold: String(params.stochOversold),
-      stochOverbought: String(params.stochOverbought),
-      minConfluence: String(params.minConfluence),
-    });
-    return q.toString();
-  }, [symbol, interval, params]);
+  const loadBoard = useCallback(async (profitPct: number, stopPct: number | null) => {
+    const id = ++runId.current;
+    setLoading(true);
+    setError(null);
+    try {
+      const uniRes = await fetch("/api/universe", { cache: "no-store" });
+      if (!uniRes.ok) throw new Error(`Universe failed (${uniRes.status})`);
+      const uni = (await uniRes.json()) as { companies: { symbol: string }[] };
+      const symbols = uni.companies.map((c) => c.symbol);
+      const chunks: string[][] = [];
+      for (let i = 0; i < symbols.length; i += 24) chunks.push(symbols.slice(i, i + 24));
 
-  const load = useCallback(
-    async (signal?: AbortSignal) => {
-      setPending(true);
-      setError(null);
-      try {
-        const res = await fetch(`/api/analyze?${query}`, { signal });
-        if (!res.ok) throw new Error(`Analyze failed (${res.status})`);
-        const json = (await res.json()) as AnalyzeResponse;
-        setData(json);
-      } catch (e) {
-        if (e instanceof DOMException && e.name === "AbortError") return;
-        setError(e instanceof Error ? e.message : "Failed to load market data");
-      } finally {
-        setPending(false);
+      const rows: LeaderRow[] = [];
+      let failed = 0;
+      for (let i = 0; i < chunks.length; i += 2) {
+        const group = chunks.slice(i, i + 2);
+        const boards = await Promise.all(
+          group.map(async (chunk) => {
+            const q = new URLSearchParams({
+              profitPct: String(profitPct),
+              stopPct: stopPct == null ? "off" : String(stopPct),
+              symbols: chunk.join(","),
+            });
+            const res = await fetch(`/api/leaderboard?${q}`, { cache: "no-store" });
+            if (!res.ok) throw new Error(`Leaderboard failed (${res.status})`);
+            return (await res.json()) as Board;
+          }),
+        );
+        for (const part of boards) {
+          rows.push(...part.rows);
+          failed += part.failed;
+        }
+        if (runId.current !== id) return;
+        setBoard({
+          rows: [...rows].sort((a, b) => b.totalReturnPct - a.totalReturnPct),
+          scannedAt: Date.now(),
+          failed,
+          universe: symbols.length,
+          profitPct,
+          stopPct,
+        });
       }
-    },
-    [query],
-  );
+      if (runId.current !== id) return;
+    } catch (e) {
+      setError(e instanceof Error ? e.message : "Could not load S&P prices");
+    } finally {
+      if (runId.current === id) setLoading(false);
+    }
+  }, []);
 
   useEffect(() => {
-    const controller = new AbortController();
-    const timer = setTimeout(() => {
-      void load(controller.signal);
-    }, 120);
-    return () => {
-      controller.abort();
-      clearTimeout(timer);
-    };
-  }, [load]);
+    void loadBoard(5, null);
+  }, [loadBoard]);
 
-  const latest = data.latest;
-  const backtest = data.backtest;
+  const loadDetail = useCallback(
+    async (symbol: string) => {
+      setSelected(symbol);
+      setDetailLoading(true);
+      setDetailError(null);
+      try {
+        const q = new URLSearchParams({
+          symbol,
+          profitPct: String(profit),
+          stopPct: stopOn ? String(stop) : "off",
+        });
+        const res = await fetch(`/api/company?${q}`, { cache: "no-store" });
+        if (!res.ok) throw new Error(`Company lookup failed (${res.status})`);
+        setDetail((await res.json()) as Detail);
+      } catch (e) {
+        setDetail(null);
+        setDetailError(e instanceof Error ? e.message : "Could not load this company");
+      } finally {
+        setDetailLoading(false);
+      }
+    },
+    [profit, stop, stopOn],
+  );
+
+  const rows = board?.rows ?? [];
+  const visible = useMemo(() => {
+    const q = query.trim().toLowerCase();
+    return rows.filter((row, index) => {
+      if (filter === "buy" && row.action !== "buy") return false;
+      if (filter === "avoid" && row.action !== "avoid") return false;
+      if (filter === "open" && row.openPnlPct == null) return false;
+      if (!q) return true;
+      return (
+        row.symbol.toLowerCase().includes(q) ||
+        row.name.toLowerCase().includes(q) ||
+        row.sector.toLowerCase().includes(q) ||
+        String(index + 1) === q
+      );
+    });
+  }, [rows, query, filter]);
+
+  const buys = rows.filter((r) => r.action === "buy").length;
+  const avoids = rows.filter((r) => r.action === "avoid").length;
+  const best = rows[0];
+
+  const chart = useMemo(() => {
+    if (!detail) return null;
+    const signals: TradeSignal[] = [];
+    for (const trade of detail.trades) {
+      signals.push({
+        time: trade.entryTime,
+        price: trade.entryPrice,
+        side: "buy",
+        score: 3,
+        reasons: ["Historical relative low"],
+        rsi: null,
+        tsi: null,
+        tsiSignal: null,
+        stochK: null,
+        stochD: null,
+      });
+      if (trade.closed) {
+        signals.push({
+          time: trade.exitTime,
+          price: trade.exitPrice,
+          side: "sell",
+          score: 1,
+          reasons: [trade.exitReason],
+          rsi: null,
+          tsi: null,
+          tsiSignal: null,
+          stochK: null,
+          stochD: null,
+        });
+      }
+    }
+    return { candles: detail.daily, signals };
+  }, [detail]);
+
+  const equity = useMemo(() => {
+    if (!detail) return null;
+    let value = 1000;
+    const points = [{ time: detail.daily[0]?.time ?? Date.now(), value }];
+    for (const trade of detail.trades) {
+      value += trade.pnl;
+      points.push({ time: trade.exitTime, value });
+    }
+    return points;
+  }, [detail]);
 
   return (
     <div className="triad-shell">
       <header className="triad-hero">
         <div className="triad-hero-grid" aria-hidden />
-        <div className="relative mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pb-10 pt-10 sm:px-6 sm:pt-14">
+        <div className="relative mx-auto flex w-full max-w-6xl flex-col gap-6 px-4 pb-8 pt-10 sm:px-6 sm:pt-14">
           <div className="flex flex-wrap items-end justify-between gap-4">
             <div>
               <p className="font-[family-name:var(--font-display)] text-5xl tracking-tight text-[var(--triad-ink)] sm:text-6xl">
                 TRIAD
               </p>
-              <p className="mt-2 max-w-xl text-base text-[var(--triad-muted)] sm:text-lg">
-                Confluence bot for RSI, TSI, and Stochastic RSI — paper trades
-                when two or more oscillators agree.
+              <p className="mt-2 max-w-2xl text-base text-[var(--triad-muted)] sm:text-lg">
+                Every S&amp;P 500 company, on weekly and monthly bars. A buy prints only when RSI, True Strength Index, and Stoch RSI are all at the kind of historical lows that came before past surges. A sell prints once the position is up about {profit}% — not at the peak — or when a damaging headline shows up.
               </p>
             </div>
-            <div className="flex items-center gap-2">
-              <Badge
-                variant="outline"
-                className="border-[var(--triad-line)] bg-white/70 font-mono text-[11px] uppercase tracking-wider"
-              >
-                {data.source === "live" ? "Live feed" : "Demo series"}
-              </Badge>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={() => void load()}
-                disabled={pending}
-                className="border-[var(--triad-line)] bg-white/80"
-              >
-                {pending ? (
-                  <Loader2 className="size-4 animate-spin" />
-                ) : (
-                  <RefreshCw className="size-4" />
-                )}
-                Refresh
-              </Button>
-            </div>
-          </div>
-
-          <div className="flex flex-wrap gap-3">
-            <label className="sr-only" htmlFor="symbol">
-              Symbol
-            </label>
-            <select
-              id="symbol"
-              value={symbol}
-              onChange={(e) => setSymbol(e.target.value as MarketSymbol)}
-              className="h-9 w-[160px] rounded-lg border border-[var(--triad-line)] bg-white/80 px-3 text-sm text-[var(--triad-ink)] outline-none focus:ring-2 focus:ring-[var(--triad-buy)]/30"
+            <Button
+              variant="outline"
+              size="sm"
+              className="border-[var(--triad-line)] bg-white/80"
+              disabled={loading}
+              onClick={() => void loadBoard(profit, stopOn ? stop : null)}
             >
-              {SYMBOL_OPTIONS.map((s) => (
-                <option key={s.value} value={s.value}>
-                  {s.label}
-                </option>
-              ))}
-            </select>
-
-            <div className="flex overflow-hidden rounded-lg border border-[var(--triad-line)] bg-white/80">
-              {INTERVALS.map((opt) => (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => setInterval(opt.value)}
-                  className={`px-3 py-2 text-sm font-medium transition-colors ${
-                    interval === opt.value
-                      ? "bg-[var(--triad-ink)] text-white"
-                      : "text-[var(--triad-muted)] hover:bg-black/5"
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              ))}
-            </div>
+              {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
+              Refresh quotes
+            </Button>
           </div>
         </div>
       </header>
 
       <main className="relative mx-auto w-full max-w-6xl space-y-6 px-4 pb-16 sm:px-6">
+        <section className="grid gap-4 rounded-2xl border border-[var(--triad-line)] bg-white/75 p-4 sm:grid-cols-[1.2fr_0.8fr] sm:p-5">
+          <div>
+            <div className="mb-2 text-xs uppercase tracking-[0.14em] text-[var(--triad-muted)]">
+              Profit take on the $1,000 book
+            </div>
+            <div className="mb-3 text-sm text-[var(--triad-ink)]">
+              Sell at +{profit.toFixed(0)}% from the entry. That is the whole target.
+            </div>
+            <Slider
+              value={[profit]}
+              min={3}
+              max={12}
+              step={1}
+              onValueChange={([v]) => setProfit(v)}
+              onValueCommit={([v]) => void loadBoard(v, stopOn ? stop : null)}
+            />
+          </div>
+          <div className="rounded-xl bg-[var(--triad-wash)] p-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm text-[var(--triad-ink)]">Stop-loss</div>
+                <p className="text-xs text-[var(--triad-muted)]">
+                  Off by default. A hard stop can dump a name that is still basing.
+                </p>
+              </div>
+              <Switch
+                checked={stopOn}
+                onCheckedChange={(on) => {
+                  setStopOn(on);
+                  void loadBoard(profit, on ? stop : null);
+                }}
+              />
+            </div>
+            {stopOn && (
+              <div className="mt-3">
+                <div className="mb-2 text-xs text-[var(--triad-muted)]">Exit if price falls {stop}%</div>
+                <Slider
+                  value={[stop]}
+                  min={4}
+                  max={20}
+                  step={1}
+                  onValueChange={([v]) => setStop(v)}
+                  onValueCommit={([v]) => void loadBoard(profit, v)}
+                />
+              </div>
+            )}
+          </div>
+        </section>
+
         {error && (
           <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
             {error}
           </div>
         )}
 
-        <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          <SignalCard latest={latest} />
-          <StatCard
-            label="Paper return"
-            value={formatPct(backtest.totalReturnPct)}
-            tone={backtest.totalReturnPct >= 0 ? "up" : "down"}
-          />
-          <StatCard label="Win rate" value={`${backtest.winRate.toFixed(1)}%`} />
-          <StatCard
-            label="Max drawdown"
-            value={`${backtest.maxDrawdownPct.toFixed(1)}%`}
-            tone="down"
-          />
-        </section>
-
-        <section className="rounded-2xl border border-[var(--triad-line)] bg-white/75 p-4 shadow-[0_20px_60px_-40px_rgba(15,68,74,0.45)] backdrop-blur-sm sm:p-5">
-          <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-[family-name:var(--font-display)] text-xl text-[var(--triad-ink)]">
-              Price & signals
-            </h2>
-            <div className="flex gap-3 text-xs text-[var(--triad-muted)]">
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full bg-[#0f766e]" /> Buy
-              </span>
-              <span className="inline-flex items-center gap-1.5">
-                <span className="size-2.5 rounded-full bg-[#c2410c]" /> Sell
-              </span>
-            </div>
+        {loading && !board && (
+          <div className="flex items-center gap-2 rounded-xl border border-[var(--triad-line)] bg-white/70 px-4 py-8 text-[var(--triad-muted)]">
+            <Loader2 className="size-4 animate-spin" />
+            Pulling Yahoo Finance prices and headlines for the full S&amp;P 500…
           </div>
-          <PriceChart candles={data.candles} signals={data.signals} />
-        </section>
+        )}
 
-        <IndicatorCharts series={data.series} params={data.params} />
+        {board && (
+          <>
+            <section className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              <Stat label="Universe" value={String(board.universe)} />
+              <Stat label="Live buys" value={String(buys)} tone="up" />
+              <Stat label="Blocked by news" value={String(avoids)} tone="down" />
+              <Stat
+                label="Best book"
+                value={best ? `${best.symbol} ${best.totalReturnPct >= 0 ? "+" : ""}${best.totalReturnPct.toFixed(1)}%` : "—"}
+                tone={best && best.totalReturnPct >= 0 ? "up" : "down"}
+              />
+            </section>
+            <p className="text-xs text-[var(--triad-muted)]">
+              {loading
+                ? `Pricing ${board.rows.length} of ${board.universe} from Yahoo Finance…`
+                : `Quotes as of the exchange last-trade time. ${board.failed > 0 ? `${board.failed} names did not return a history. ` : ""}Scanned ${formatExactEt(board.scannedAt)}.`}
+            </p>
 
-        <section className="grid gap-4 lg:grid-cols-[1.1fr_0.9fr]">
-          <div className="rounded-2xl border border-[var(--triad-line)] bg-white/75 p-4 sm:p-5">
-            <h2 className="mb-3 font-[family-name:var(--font-display)] text-xl text-[var(--triad-ink)]">
-              Equity curve
-            </h2>
-            <EquityChart equity={backtest.equity} times={backtest.equityTimes} />
-            <div className="mt-3 grid grid-cols-3 gap-2 text-center text-xs">
-              <MiniStat label="Trades" value={String(backtest.trades.length)} />
-              <MiniStat
-                label="Profit factor"
-                value={
-                  backtest.profitFactor == null
-                    ? "∞"
-                    : backtest.profitFactor.toFixed(2)
-                }
-              />
-              <MiniStat
-                label="Ending cash"
-                value={`$${formatPrice(backtest.endingCash)}`}
-              />
-            </div>
+            <section className="rounded-2xl border border-[var(--triad-line)] bg-white/80 p-4 sm:p-5">
+              <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-[family-name:var(--font-display)] text-xl text-[var(--triad-ink)]">
+                  Strategy leaderboard
+                </h2>
+                <input
+                  value={query}
+                  onChange={(e) => setQuery(e.target.value)}
+                  placeholder="Search name, ticker, sector"
+                  className="h-9 w-full rounded-lg border border-[var(--triad-line)] bg-white px-3 text-sm outline-none focus:ring-2 focus:ring-[var(--triad-buy)]/30 sm:w-64"
+                />
+              </div>
+              <div className="mb-3 flex flex-wrap gap-2">
+                {(
+                  [
+                    ["all", "All names"],
+                    ["buy", "Buys"],
+                    ["avoid", "News blocks"],
+                    ["open", "Open positions"],
+                  ] as const
+                ).map(([id, label]) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setFilter(id)}
+                    className={`rounded-full px-3 py-1 text-xs ${
+                      filter === id
+                        ? "bg-[var(--triad-ink)] text-white"
+                        : "bg-[var(--triad-wash)] text-[var(--triad-muted)]"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+              <div className="max-h-[520px] overflow-auto">
+                <table className="w-full min-w-[760px] text-left text-sm">
+                  <thead className="sticky top-0 bg-white text-[11px] uppercase tracking-wider text-[var(--triad-muted)]">
+                    <tr className="border-b border-[var(--triad-line)]">
+                      <th className="py-2 pr-3 font-medium">#</th>
+                      <th className="py-2 pr-3 font-medium">Company</th>
+                      <th className="py-2 pr-3 font-medium">Last trade</th>
+                      <th className="py-2 pr-3 font-medium">Action</th>
+                      <th className="py-2 pr-3 font-medium">News</th>
+                      <th className="py-2 pr-3 font-medium">Return</th>
+                      <th className="py-2 font-medium">Trades</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {visible.map((row) => {
+                      const rank = rows.findIndex((r) => r.symbol === row.symbol) + 1;
+                      return (
+                        <tr
+                          key={row.symbol}
+                          onClick={() => void loadDetail(row.symbol)}
+                          className={`cursor-pointer border-b border-[var(--triad-line)]/70 hover:bg-[var(--triad-wash)] ${
+                            selected === row.symbol ? "bg-[var(--triad-wash)]" : ""
+                          }`}
+                        >
+                          <td className="py-2.5 pr-3 font-mono text-xs">{rank}</td>
+                          <td className="py-2.5 pr-3">
+                            <div className="font-medium text-[var(--triad-ink)]">{row.symbol}</div>
+                            <div className="text-xs text-[var(--triad-muted)]">{row.name}</div>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <div className="font-mono">
+                              {row.price == null ? "—" : `$${row.price.toFixed(2)}`}
+                            </div>
+                            <div className="text-[11px] text-[var(--triad-muted)]">
+                              {row.priceTime ? formatExactEt(row.priceTime) : "—"}
+                            </div>
+                          </td>
+                          <td className="py-2.5 pr-3">
+                            <ActionBadge action={row.action} />
+                          </td>
+                          <td className="max-w-[220px] py-2.5 pr-3 text-xs text-[var(--triad-muted)]">
+                            {row.newsStatus === "adverse" ? row.headline : row.newsStatus}
+                          </td>
+                          <td className={`py-2.5 pr-3 font-mono ${row.totalReturnPct >= 0 ? "text-[#0f766e]" : "text-[#c2410c]"}`}>
+                            {row.totalReturnPct >= 0 ? "+" : ""}
+                            {row.totalReturnPct.toFixed(1)}%
+                          </td>
+                          <td className="py-2.5 font-mono text-xs">
+                            {row.tradeCount}
+                            {row.winRate != null ? ` · ${row.winRate.toFixed(0)}%` : ""}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+                {!visible.length && (
+                  <p className="py-8 text-center text-sm text-[var(--triad-muted)]">
+                    No names match that filter.
+                  </p>
+                )}
+              </div>
+            </section>
+          </>
+        )}
+
+        {detailLoading && (
+          <div className="flex items-center gap-2 text-sm text-[var(--triad-muted)]">
+            <Loader2 className="size-4 animate-spin" />
+            Loading hourly fills and headlines…
           </div>
-
-          <div className="rounded-2xl border border-[var(--triad-line)] bg-white/75 p-4 sm:p-5">
-            <h2 className="mb-3 font-[family-name:var(--font-display)] text-xl text-[var(--triad-ink)]">
-              Strategy controls
-            </h2>
-            <div className="space-y-5">
-              <Control
-                label={`Min confluence: ${params.minConfluence}/3`}
-                value={[params.minConfluence]}
-                min={1}
-                max={3}
-                step={1}
-                onChange={([v]) =>
-                  setParams((p) => ({ ...p, minConfluence: v }))
-                }
-              />
-              <Control
-                label={`RSI oversold ≤ ${params.rsiOversold}`}
-                value={[params.rsiOversold]}
-                min={10}
-                max={40}
-                step={1}
-                onChange={([v]) =>
-                  setParams((p) => ({ ...p, rsiOversold: v }))
-                }
-              />
-              <Control
-                label={`RSI overbought ≥ ${params.rsiOverbought}`}
-                value={[params.rsiOverbought]}
-                min={60}
-                max={90}
-                step={1}
-                onChange={([v]) =>
-                  setParams((p) => ({ ...p, rsiOverbought: v }))
-                }
-              />
-              <Control
-                label={`Stoch oversold ≤ ${params.stochOversold}`}
-                value={[params.stochOversold]}
-                min={5}
-                max={35}
-                step={1}
-                onChange={([v]) =>
-                  setParams((p) => ({ ...p, stochOversold: v }))
-                }
-              />
-              <Control
-                label={`Stoch overbought ≥ ${params.stochOverbought}`}
-                value={[params.stochOverbought]}
-                min={65}
-                max={95}
-                step={1}
-                onChange={([v]) =>
-                  setParams((p) => ({ ...p, stochOverbought: v }))
-                }
-              />
-              <Button
-                variant="outline"
-                className="w-full border-[var(--triad-line)]"
-                onClick={() => setParams(DEFAULT_PARAMS)}
-              >
-                Reset defaults
-              </Button>
-            </div>
+        )}
+        {detailError && (
+          <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
+            {detailError}
           </div>
-        </section>
+        )}
 
-        <Tabs
-          defaultValue="signals"
-          className="rounded-2xl border border-[var(--triad-line)] bg-white/75 p-4 sm:p-5"
-        >
-          <TabsList className="mb-4 bg-[var(--triad-wash)]">
-            <TabsTrigger value="signals">Recent signals</TabsTrigger>
-            <TabsTrigger value="trades">Paper trades</TabsTrigger>
-            <TabsTrigger value="rules">Rules</TabsTrigger>
-          </TabsList>
+        {detail && chart && equity && (
+          <section className="space-y-4">
+            <div className="rounded-2xl border border-[var(--triad-line)] bg-white/80 p-4 sm:p-5">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2 className="font-[family-name:var(--font-display)] text-2xl text-[var(--triad-ink)]">
+                    {detail.company.name}
+                  </h2>
+                  <p className="text-sm text-[var(--triad-muted)]">
+                    {detail.company.symbol} · {detail.company.sector}
+                  </p>
+                </div>
+                <div className="text-right">
+                  <div className="font-[family-name:var(--font-display)] text-3xl text-[var(--triad-ink)]">
+                    ${detail.quote ? detail.quote.price.toFixed(2) : "—"}
+                  </div>
+                  <div className="text-xs text-[var(--triad-muted)]">
+                    {detail.quote ? formatExactEt(detail.quote.time) : "No live quote"}
+                    {detail.quote?.changePct != null
+                      ? ` · ${detail.quote.changePct >= 0 ? "+" : ""}${detail.quote.changePct.toFixed(2)}% session`
+                      : ""}
+                  </div>
+                </div>
+              </div>
+              <div className="mt-3 flex flex-wrap items-center gap-2">
+                <ActionBadge action={detail.action} />
+                <Badge variant="outline" className="border-[var(--triad-line)]">
+                  Book {detail.totalReturnPct >= 0 ? "+" : ""}
+                  {detail.totalReturnPct.toFixed(1)}% on $1,000
+                </Badge>
+              </div>
+              <ul className="mt-3 space-y-1 text-sm text-[var(--triad-muted)]">
+                {detail.reasons.map((reason) => (
+                  <li key={reason}>{reason}</li>
+                ))}
+              </ul>
+            </div>
 
-          <TabsContent value="signals" className="mt-0">
-            <SignalTable signals={data.signals.slice(-12).reverse()} />
-          </TabsContent>
-          <TabsContent value="trades" className="mt-0">
-            <TradeTable trades={backtest.trades.slice().reverse()} />
-          </TabsContent>
-          <TabsContent
-            value="rules"
-            className="mt-0 space-y-3 text-sm leading-relaxed text-[var(--triad-muted)]"
-          >
-            <p>
-              <strong className="text-[var(--triad-ink)]">Buy</strong> when at
-              least {params.minConfluence} of: RSI ≤ {params.rsiOversold}, TSI
-              above its signal (cross or bullish), Stoch RSI ≤{" "}
-              {params.stochOversold}.
-            </p>
-            <p>
-              <strong className="text-[var(--triad-ink)]">Sell</strong> when at
-              least {params.minConfluence} of: RSI ≥ {params.rsiOverbought}, TSI
-              below its signal (cross or bearish), Stoch RSI ≥{" "}
-              {params.stochOverbought}.
-            </p>
-            <p>
-              Paper trading opens a long on buy confluence and closes on sell
-              confluence. No leverage, 95% of cash per entry. Educational /
-              simulation only — not financial advice.
-            </p>
-          </TabsContent>
-        </Tabs>
+            <div className="rounded-2xl border border-[var(--triad-line)] bg-white/80 p-4 sm:p-5">
+              <h3 className="mb-2 font-[family-name:var(--font-display)] text-xl">Price and fills</h3>
+              <PriceChart candles={chart.candles} signals={chart.signals} />
+            </div>
+
+            <IndicatorCharts
+              series={detail.weekly}
+              params={{
+                rsiPeriod: 14,
+                rsiOversold: detail.thresholds.rsi ?? 30,
+                rsiOverbought: 70,
+                tsiLong: 25,
+                tsiShort: 13,
+                tsiSignalPeriod: 7,
+                stochRsiPeriod: 14,
+                stochKPeriod: 3,
+                stochDPeriod: 3,
+                stochOversold: detail.thresholds.stochK ?? 20,
+                stochOverbought: 80,
+                minConfluence: 3,
+              }}
+            />
+
+            <div className="grid gap-4 lg:grid-cols-2">
+              <div className="rounded-2xl border border-[var(--triad-line)] bg-white/80 p-4 sm:p-5">
+                <h3 className="mb-2 font-[family-name:var(--font-display)] text-xl">$1,000 equity</h3>
+                <EquityChart
+                  equity={equity.map((p) => p.value)}
+                  times={equity.map((p) => p.time)}
+                />
+              </div>
+              <div className="rounded-2xl border border-[var(--triad-line)] bg-white/80 p-4 sm:p-5">
+                <h3 className="mb-2 font-[family-name:var(--font-display)] text-xl">Headlines</h3>
+                {detail.news.relevant.length === 0 && (
+                  <p className="text-sm text-[var(--triad-muted)]">
+                    No company-specific Yahoo headline in the last 21 days.
+                  </p>
+                )}
+                <ul className="space-y-3">
+                  {detail.news.relevant.map((item) => (
+                    <li key={`${item.time}-${item.title}`} className="text-sm">
+                      <a
+                        href={item.link.startsWith("https://") ? item.link : undefined}
+                        className="text-[var(--triad-ink)] underline-offset-2 hover:underline"
+                        target="_blank"
+                        rel="noreferrer"
+                      >
+                        {item.title}
+                      </a>
+                      <div className="text-xs text-[var(--triad-muted)]">
+                        {item.publisher} · {formatExactEt(item.time)}
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            </div>
+
+            <Tabs defaultValue="trades" className="rounded-2xl border border-[var(--triad-line)] bg-white/80 p-4 sm:p-5">
+              <TabsList className="mb-4 bg-[var(--triad-wash)]">
+                <TabsTrigger value="trades">Fills</TabsTrigger>
+                <TabsTrigger value="rules">Rules</TabsTrigger>
+              </TabsList>
+              <TabsContent value="trades">
+                <TradeTable trades={detail.trades.slice().reverse()} />
+              </TabsContent>
+              <TabsContent value="rules" className="space-y-3 text-sm leading-relaxed text-[var(--triad-muted)]">
+                <p>
+                  <strong className="text-[var(--triad-ink)]">True Strength Index</strong> is William Blau&apos;s double-smoothed momentum, not a trend-strength score. Weekly TSI uses 25 and 13, with a 7-period signal. RSI and Stoch RSI are the standard 14-period studies.
+                </p>
+                <p>
+                  A buy requires the weekly RSI, True Strength Index, and Stoch RSI to be together at the lows that preceded past rallies in that stock — and never looser than RSI 35, TSI at or below zero, and Stoch RSI 20 — while the monthly set is still in the lower half of its own history. One of the weekly oscillators has to tick up, so the buy is the turn, not the middle of the slide. One position at a time. After an exit, weekly RSI has to recover through 50 before another buy.
+                </p>
+                <p>
+                  Sells are a limit at +{profit}% (filled on the first hourly bar that trades through it when that history exists) or an exit on a fresh adverse headline. Prices and headline times come from Yahoo Finance. Live quotes use the exchange last-trade timestamp. Older fills without an hourly print are marked at that session&apos;s 4:00 PM ET close. Paper book only — not financial advice.
+                </p>
+                <p className="text-xs">
+                  Latest weekly close on this chart: {detail.weekly.at(-1) ? formatDayEt(detail.weekly.at(-1)!.time) : "—"}.
+                </p>
+              </TabsContent>
+            </Tabs>
+          </section>
+        )}
       </main>
     </div>
   );
 }
 
-function SignalCard({ latest }: { latest: AnalyzeResponse["latest"] }) {
-  const tone =
-    latest.side === "buy" ? "up" : latest.side === "sell" ? "down" : "flat";
-
-  return (
-    <div className="rounded-2xl border border-[var(--triad-line)] bg-white/80 p-4">
-      <div className="mb-2 flex items-center justify-between text-xs uppercase tracking-[0.12em] text-[var(--triad-muted)]">
-        <span>Live signal</span>
-        <Activity className="size-3.5" />
-      </div>
-      <div className="flex items-center gap-2">
-        <span
-          className={`font-[family-name:var(--font-display)] text-3xl uppercase ${
-            tone === "up"
-              ? "text-[#0f766e]"
-              : tone === "down"
-                ? "text-[#c2410c]"
-                : "text-[var(--triad-ink)]"
-          }`}
-        >
-          {latest.side}
-        </span>
-        {tone === "up" && <ArrowUpRight className="size-5 text-[#0f766e]" />}
-        {tone === "down" && <ArrowDownRight className="size-5 text-[#c2410c]" />}
-      </div>
-      <p className="mt-1 font-mono text-sm text-[var(--triad-ink)]">
-        ${formatPrice(latest.price)} · score {latest.score}/3
-      </p>
-      <p className="mt-2 line-clamp-2 text-xs text-[var(--triad-muted)]">
-        {latest.reasons.join(" · ")}
-      </p>
-    </div>
-  );
-}
-
-function StatCard({
+function Stat({
   label,
   value,
   tone,
@@ -393,16 +602,10 @@ function StatCard({
 }) {
   return (
     <div className="rounded-2xl border border-[var(--triad-line)] bg-white/80 p-4">
-      <div className="text-xs uppercase tracking-[0.12em] text-[var(--triad-muted)]">
-        {label}
-      </div>
+      <div className="text-xs uppercase tracking-[0.12em] text-[var(--triad-muted)]">{label}</div>
       <div
         className={`mt-2 font-[family-name:var(--font-display)] text-3xl ${
-          tone === "up"
-            ? "text-[#0f766e]"
-            : tone === "down"
-              ? "text-[#c2410c]"
-              : "text-[var(--triad-ink)]"
+          tone === "up" ? "text-[#0f766e]" : tone === "down" ? "text-[#c2410c]" : "text-[var(--triad-ink)]"
         }`}
       >
         {value}
@@ -411,149 +614,54 @@ function StatCard({
   );
 }
 
-function MiniStat({ label, value }: { label: string; value: string }) {
+function ActionBadge({ action }: { action: Action }) {
+  const cls =
+    action === "buy"
+      ? "bg-[#0f766e] text-white"
+      : action === "sell"
+        ? "bg-[#c2410c] text-white"
+        : action === "avoid"
+          ? "bg-[#b45309] text-white"
+          : "bg-[var(--triad-wash)] text-[var(--triad-ink)]";
   return (
-    <div className="rounded-lg bg-[var(--triad-wash)] px-2 py-2">
-      <div className="text-[10px] uppercase tracking-wider text-[var(--triad-muted)]">
-        {label}
-      </div>
-      <div className="mt-0.5 font-mono text-sm text-[var(--triad-ink)]">
-        {value}
-      </div>
-    </div>
+    <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium uppercase ${cls}`}>
+      {action}
+    </span>
   );
 }
 
-function Control({
-  label,
-  value,
-  min,
-  max,
-  step,
-  onChange,
-}: {
-  label: string;
-  value: number[];
-  min: number;
-  max: number;
-  step: number;
-  onChange: (v: number[]) => void;
-}) {
-  return (
-    <div>
-      <div className="mb-2 text-xs text-[var(--triad-muted)]">{label}</div>
-      <Slider
-        value={value}
-        min={min}
-        max={max}
-        step={step}
-        onValueChange={onChange}
-      />
-    </div>
-  );
-}
-
-function SignalTable({ signals }: { signals: AnalyzeResponse["signals"] }) {
-  if (!signals.length) {
-    return (
-      <p className="py-6 text-center text-sm text-[var(--triad-muted)]">
-        No confluence signals in this window. Try lowering min confluence.
-      </p>
-    );
-  }
-
-  return (
-    <div className="overflow-x-auto">
-      <table className="w-full min-w-[560px] text-left text-sm">
-        <thead className="text-[11px] uppercase tracking-wider text-[var(--triad-muted)]">
-          <tr className="border-b border-[var(--triad-line)]">
-            <th className="py-2 pr-3 font-medium">Time (ET)</th>
-            <th className="py-2 pr-3 font-medium">Side</th>
-            <th className="py-2 pr-3 font-medium">Price</th>
-            <th className="py-2 pr-3 font-medium">Score</th>
-            <th className="py-2 font-medium">Reasons</th>
-          </tr>
-        </thead>
-        <tbody>
-          {signals.map((s) => (
-            <tr
-              key={`${s.time}-${s.side}`}
-              className="border-b border-[var(--triad-line)]/60"
-            >
-              <td className="py-2.5 pr-3 font-mono text-xs">
-                {formatTime(s.time)}
-              </td>
-              <td
-                className={`py-2.5 pr-3 font-medium uppercase ${
-                  s.side === "buy" ? "text-[#0f766e]" : "text-[#c2410c]"
-                }`}
-              >
-                {s.side}
-              </td>
-              <td className="py-2.5 pr-3 font-mono">
-                ${formatPrice(s.price)}
-              </td>
-              <td className="py-2.5 pr-3 font-mono">{s.score}/3</td>
-              <td className="py-2.5 text-xs text-[var(--triad-muted)]">
-                {s.reasons.join(", ")}
-              </td>
-            </tr>
-          ))}
-        </tbody>
-      </table>
-    </div>
-  );
-}
-
-function TradeTable({
-  trades,
-}: {
-  trades: AnalyzeResponse["backtest"]["trades"];
-}) {
+function TradeTable({ trades }: { trades: Trade[] }) {
   if (!trades.length) {
     return (
       <p className="py-6 text-center text-sm text-[var(--triad-muted)]">
-        No completed paper trades yet.
+        No fills. This name has not put all three oscillators on a historical low together.
       </p>
     );
   }
-
   return (
     <div className="overflow-x-auto">
-      <table className="w-full min-w-[560px] text-left text-sm">
+      <table className="w-full min-w-[640px] text-left text-sm">
         <thead className="text-[11px] uppercase tracking-wider text-[var(--triad-muted)]">
           <tr className="border-b border-[var(--triad-line)]">
-            <th className="py-2 pr-3 font-medium">Entry (ET)</th>
+            <th className="py-2 pr-3 font-medium">Entry</th>
             <th className="py-2 pr-3 font-medium">Exit</th>
-            <th className="py-2 pr-3 font-medium">Entry $</th>
-            <th className="py-2 pr-3 font-medium">Exit $</th>
-            <th className="py-2 font-medium">P&amp;L</th>
+            <th className="py-2 pr-3 font-medium">Prices</th>
+            <th className="py-2 font-medium">Result</th>
           </tr>
         </thead>
         <tbody>
-          {trades.map((t) => (
-            <tr
-              key={`${t.entryTime}-${t.exitTime}`}
-              className="border-b border-[var(--triad-line)]/60"
-            >
-              <td className="py-2.5 pr-3 font-mono text-xs">
-                {formatTime(t.entryTime)}
+          {trades.map((trade) => (
+            <tr key={`${trade.entryTime}-${trade.exitTime}`} className="border-b border-[var(--triad-line)]/60">
+              <td className="py-2.5 pr-3 text-xs">{formatExactEt(trade.entryTime)}</td>
+              <td className="py-2.5 pr-3 text-xs">
+                {trade.closed ? formatExactEt(trade.exitTime) : "Open"}
               </td>
               <td className="py-2.5 pr-3 font-mono text-xs">
-                {formatTime(t.exitTime)}
+                ${trade.entryPrice.toFixed(2)} → ${trade.exitPrice.toFixed(2)}
               </td>
-              <td className="py-2.5 pr-3 font-mono">
-                ${formatPrice(t.entryPrice)}
-              </td>
-              <td className="py-2.5 pr-3 font-mono">
-                ${formatPrice(t.exitPrice)}
-              </td>
-              <td
-                className={`py-2.5 font-mono ${
-                  t.pnl >= 0 ? "text-[#0f766e]" : "text-[#c2410c]"
-                }`}
-              >
-                {formatPct(t.pnlPct)}
+              <td className={`py-2.5 font-mono text-xs ${trade.pnl >= 0 ? "text-[#0f766e]" : "text-[#c2410c]"}`}>
+                {trade.pnlPct >= 0 ? "+" : ""}
+                {trade.pnlPct.toFixed(1)}% · {trade.exitReason}
               </td>
             </tr>
           ))}

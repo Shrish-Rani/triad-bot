@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import type { ReactNode } from "react";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Syne } from "next/font/google";
 import "./globals.css";
 
@@ -21,12 +22,16 @@ const mono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TRIAD — RSI · TSI · Stoch RSI Bot",
+  title: "TRIAD — S&P 500 weekly book",
   description:
-    "Algorithmic paper-trading bot that fires when RSI, TSI, and Stochastic RSI reach confluence.",
+    "Paper-trading book for every S&P 500 company. Buys only when weekly and monthly RSI, True Strength Index, and Stoch RSI are at historical lows, and sells into a modest profit or adverse news.",
 };
 
-export default function RootLayout({ children }: LayoutProps<"/">) {
+export default function RootLayout({
+  children,
+}: {
+  children: ReactNode;
+}) {
   return (
     <html
       lang="en"

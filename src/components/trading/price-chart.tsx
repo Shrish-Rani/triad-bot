@@ -11,7 +11,8 @@ import {
   YAxis,
 } from "recharts";
 import type { Candle, TradeSignal } from "@/lib/types";
-import { formatDate, formatPrice } from "@/lib/format";
+import { formatPrice } from "@/lib/format";
+import { etParts, formatExactEt } from "@/lib/time";
 
 type Props = {
   candles: Candle[];
@@ -19,14 +20,19 @@ type Props = {
 };
 
 export function PriceChart({ candles, signals }: Props) {
-  const signalMap = new Map(signals.map((s) => [s.time, s]));
+  const buys = new Set(
+    signals.filter((s) => s.side === "buy").map((s) => etParts(s.time).key),
+  );
+  const sells = new Set(
+    signals.filter((s) => s.side === "sell").map((s) => etParts(s.time).key),
+  );
   const data = candles.map((c) => {
-    const s = signalMap.get(c.time);
+    const key = etParts(c.time).key;
     return {
       time: c.time,
       close: c.close,
-      buy: s?.side === "buy" ? c.close : undefined,
-      sell: s?.side === "sell" ? c.close : undefined,
+      buy: buys.has(key) ? c.close : undefined,
+      sell: sells.has(key) ? c.close : undefined,
     };
   });
 
@@ -37,7 +43,7 @@ export function PriceChart({ candles, signals }: Props) {
           <CartesianGrid stroke="rgba(15, 68, 74, 0.08)" vertical={false} />
           <XAxis
             dataKey="time"
-            tickFormatter={formatDate}
+            tickFormatter={(v) => formatExactEt(Number(v)).replace(/,.*$/, "")}
             minTickGap={48}
             tick={{ fill: "#5b6b6e", fontSize: 11 }}
             axisLine={false}
@@ -58,7 +64,7 @@ export function PriceChart({ candles, signals }: Props) {
               borderRadius: 8,
               fontSize: 12,
             }}
-            labelFormatter={(v) => formatDate(Number(v))}
+            labelFormatter={(v) => formatExactEt(Number(v))}
             formatter={(value, name) => [
               formatPrice(Number(value)),
               name === "close" ? "Close" : String(name),

@@ -61,7 +61,7 @@ export function IndicatorCharts({ series, params }: Props) {
         </ResponsiveContainer>
       </Panel>
 
-      <Panel title="TSI / Signal">
+      <Panel title="True Strength Index">
         <ResponsiveContainer width="100%" height="100%">
           <LineChart data={data} margin={{ top: 4, right: 4, left: 0, bottom: 0 }}>
             <CartesianGrid stroke="rgba(15, 68, 74, 0.08)" vertical={false} />

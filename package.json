@@ -7,7 +7,7 @@
     "build": "next build",
     "start": "next start --port 3847",
     "lint": "eslint",
-    "test:indicators": "npx tsx scripts/smoke-indicators.ts"
+    "test:indicators": "npx tsx scripts/smoke-book.ts"
   },
   "dependencies": {
     "class-variance-authority": "^0.7.1",
