@@ -209,7 +209,7 @@ export function TradingDashboard() {
           if (body) setBook(body);
         })
         .catch(() => undefined);
-    }, 45_000);
+    }, 15_000);
     return () => clearInterval(timer);
   }, [profit, stop, stopOn]);
 
@@ -716,6 +716,33 @@ function PositionsBook({
   const open = orders.filter((order) => order.status === "open");
   const closed = orders.filter((order) => order.status === "closed");
   const snaps = book?.snapshots ?? [];
+  const openMarket = open.reduce((sum, order) => {
+    const quote = quotes.find((row) => row.symbol === order.symbol)?.price;
+    const price = quote ?? order.lastPrice ?? order.entryPrice;
+    return sum + order.shares * price;
+  }, 0);
+  const cash = book?.cash ?? 10000;
+  const equityNow = book ? cash + openMarket : 10000;
+  const unrealized = open.reduce((sum, order) => {
+    const quote = quotes.find((row) => row.symbol === order.symbol)?.price;
+    const price = quote ?? order.lastPrice ?? order.entryPrice;
+    return sum + (price - order.entryPrice) * order.shares;
+  }, 0);
+  const liveAt = open.reduce<number | null>((latest, order) => {
+    const quoteTime = quotes.find((row) => row.symbol === order.symbol)?.priceTime;
+    const stamp = quoteTime ?? order.lastPriceTime ?? order.entryTime;
+    if (latest == null || stamp > latest) return stamp;
+    return latest;
+  }, null);
+  const chart = snaps.map((snap) => ({ at: snap.at, equity: snap.equity }));
+  if (
+    liveAt != null &&
+    (chart.length === 0 ||
+      chart[chart.length - 1].at !== liveAt ||
+      Math.abs(chart[chart.length - 1].equity - equityNow) >= 0.01)
+  ) {
+    chart.push({ at: liveAt, equity: equityNow });
+  }
   return (
     <section className="space-y-4">
       <div className="rounded-2xl border border-[var(--triad-line)] bg-white/85 p-4 sm:p-5">
@@ -723,21 +750,21 @@ function PositionsBook({
           <div>
             <div className="text-xs uppercase tracking-[0.14em] text-[var(--triad-muted)]">Portfolio</div>
             <div className="font-[family-name:var(--font-display)] text-4xl text-[var(--triad-ink)]">
-              ${(book?.equity ?? 10000).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              ${equityNow.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
             </div>
             <p className="text-xs text-[var(--triad-muted)]">
-              Cash ${((book?.cash ?? 10000)).toLocaleString(undefined, { maximumFractionDigits: 0 })} · {book?.openCount ?? 0}/{book?.maxOpen ?? 10} slots · saved, not reset on refresh
+              Cash ${cash.toLocaleString(undefined, { maximumFractionDigits: 2 })} · open positions ${openMarket.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · unrealized {unrealized >= 0 ? "+" : ""}${unrealized.toFixed(2)} · {book?.openCount ?? 0}/{book?.maxOpen ?? 10} slots
             </p>
           </div>
         </div>
-        {snaps.length > 0 ? (
+        {chart.length > 0 ? (
           <EquityChart
-            equity={snaps.map((s) => s.equity)}
-            times={snaps.map((s) => s.at)}
+            equity={chart.map((point) => point.equity)}
+            times={chart.map((point) => point.at)}
           />
         ) : (
           <p className="py-8 text-sm text-[var(--triad-muted)]">
-            The equity line appears after the first saved snapshot.
+            The equity line appears when the first buy fills. It then follows the live price while the position is still open.
           </p>
         )}
       </div>

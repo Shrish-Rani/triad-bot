@@ -186,7 +186,7 @@ async function reconcileLocked(input: {
         input.price,
         stamp,
       );
-      await saveSnapshot(stamp);
+      await saveSnapshot(stamp, true);
       return { state: "closed", order: closed };
     }
     const marked = await sql<Row>(
@@ -278,11 +278,11 @@ async function reconcileLocked(input: {
     input.price,
     stamp,
   );
-  await saveSnapshot(stamp);
+  await saveSnapshot(stamp, true);
   return { state: "opened", order: mapOrder(rows[0]) };
 }
 
-export async function saveSnapshot(atIso?: string) {
+export async function saveSnapshot(atIso?: string, force = false) {
   const at = atIso ?? new Date().toISOString();
   const cash = await cashBalance();
   const openRows = await sql<Row>("select * from paper_orders where status = 'open'");
@@ -291,12 +291,13 @@ export async function saveSnapshot(atIso?: string) {
     market += Number(row.shares) * Number(row.last_price ?? row.entry_price);
   }
   const equity = cash + market;
-  const last = await sql<{ equity: number; at: Date | string }>(
-    "select equity, at from portfolio_snapshots order by at desc limit 1",
+  const last = await sql<{ equity: number; at: Date | string; open_count: number }>(
+    "select equity, at, open_count from portfolio_snapshots order by at desc limit 1",
   );
-  if (last[0]) {
-    const age = Date.now() - (ms(last[0].at) ?? 0);
-    if (age < 2 * 60_000 && Math.abs(Number(last[0].equity) - equity) < 1) return;
+  if (!force && last[0]) {
+    const sameValue = Math.abs(Number(last[0].equity) - equity) < 0.01;
+    const sameCount = Number(last[0].open_count) === openRows.length;
+    if (sameValue && sameCount) return;
   }
   await sql(
     "insert into portfolio_snapshots (at, equity, cash, open_count) values ($1, $2, $3, $4)",
