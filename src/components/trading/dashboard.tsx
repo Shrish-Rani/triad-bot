@@ -4,8 +4,6 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Loader2, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Slider } from "@/components/ui/slider";
-import { Switch } from "@/components/ui/switch";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { formatExactEt, formatDayEt } from "@/lib/time";
 import { EquityChart } from "./equity-chart";
@@ -118,9 +116,6 @@ type BookView = {
 };
 
 export function TradingDashboard() {
-  const [profit, setProfit] = useState(5);
-  const [stopOn, setStopOn] = useState(false);
-  const [stop, setStop] = useState(8);
   const [board, setBoard] = useState<Board | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [loading, setLoading] = useState(true);
@@ -133,7 +128,7 @@ export function TradingDashboard() {
   const [book, setBook] = useState<BookView | null>(null);
   const runId = useRef(0);
 
-  const loadBoard = useCallback(async (profitPct: number, stopPct: number | null) => {
+  const loadBoard = useCallback(async () => {
     const id = ++runId.current;
     setLoading(true);
     setError(null);
@@ -143,7 +138,7 @@ export function TradingDashboard() {
       const uni = (await uniRes.json()) as { companies: { symbol: string }[] };
       const symbols = uni.companies.map((c) => c.symbol);
       const chunks: string[][] = [];
-      for (let i = 0; i < symbols.length; i += 24) chunks.push(symbols.slice(i, i + 24));
+      for (let i = 0; i < symbols.length; i += 20) chunks.push(symbols.slice(i, i + 20));
 
       const rows: LeaderRow[] = [];
       let failed = 0;
@@ -151,11 +146,7 @@ export function TradingDashboard() {
         const group = chunks.slice(i, i + 2);
         const boards = await Promise.all(
           group.map(async (chunk) => {
-            const q = new URLSearchParams({
-              profitPct: String(profitPct),
-              stopPct: stopPct == null ? "off" : String(stopPct),
-              symbols: chunk.join(","),
-            });
+            const q = new URLSearchParams({ symbols: chunk.join(",") });
             const res = await fetch(`/api/leaderboard?${q}`, { cache: "no-store" });
             if (!res.ok) throw new Error(`Leaderboard failed (${res.status})`);
             return (await res.json()) as Board;
@@ -171,8 +162,8 @@ export function TradingDashboard() {
           scannedAt: Date.now(),
           failed,
           universe: symbols.length,
-          profitPct,
-          stopPct,
+          profitPct: 5,
+          stopPct: null,
         });
         const posRes = await fetch("/api/positions", { cache: "no-store" });
         if (posRes.ok && runId.current === id) {
@@ -194,16 +185,12 @@ export function TradingDashboard() {
         if (body) setBook(body);
       })
       .catch(() => undefined);
-    void loadBoard(5, null);
+    void loadBoard();
   }, [loadBoard]);
 
   useEffect(() => {
     const timer = setInterval(() => {
-      const q = new URLSearchParams({
-        profitPct: String(profit),
-        stopPct: stopOn ? String(stop) : "off",
-      });
-      void fetch(`/api/mark?${q}`, { cache: "no-store" })
+      void fetch("/api/positions", { cache: "no-store" })
         .then((res) => (res.ok ? res.json() : null))
         .then((body: BookView | null) => {
           if (body) setBook(body);
@@ -211,7 +198,7 @@ export function TradingDashboard() {
         .catch(() => undefined);
     }, 15_000);
     return () => clearInterval(timer);
-  }, [profit, stop, stopOn]);
+  }, []);
 
   const loadDetail = useCallback(
     async (symbol: string) => {
@@ -219,11 +206,7 @@ export function TradingDashboard() {
       setDetailLoading(true);
       setDetailError(null);
       try {
-        const q = new URLSearchParams({
-          symbol,
-          profitPct: String(profit),
-          stopPct: stopOn ? String(stop) : "off",
-        });
+        const q = new URLSearchParams({ symbol });
         const res = await fetch(`/api/company?${q}`, { cache: "no-store" });
         if (!res.ok) throw new Error(`Company lookup failed (${res.status})`);
         setDetail((await res.json()) as Detail);
@@ -234,7 +217,7 @@ export function TradingDashboard() {
         setDetailLoading(false);
       }
     },
-    [profit, stop, stopOn],
+    [],
   );
 
   const rows = board?.rows ?? [];
@@ -314,7 +297,7 @@ export function TradingDashboard() {
                 TRIAD
               </p>
               <p className="mt-2 max-w-2xl text-base text-[var(--triad-muted)] sm:text-lg">
-                Paper money at real last-trade prices. A buy happens only when monthly True Strength Index and Stoch RSI are both at their absolute lows on the month and the year, and the confidence score clears 85. At most 10 positions. Sells at +{profit}%.
+                Paper money at real last-trade prices. A buy happens only when monthly True Strength Index and Stoch RSI are both at their absolute lows on the month and the year, and the confidence score clears 85. At most 10 positions. Sells at +5%.
               </p>
             </div>
             <Button
@@ -322,7 +305,7 @@ export function TradingDashboard() {
               size="sm"
               className="border-[var(--triad-line)] bg-white/80"
               disabled={loading}
-              onClick={() => void loadBoard(profit, stopOn ? stop : null)}
+              onClick={() => void loadBoard()}
             >
               {loading ? <Loader2 className="size-4 animate-spin" /> : <RefreshCw className="size-4" />}
               Refresh quotes
@@ -332,53 +315,10 @@ export function TradingDashboard() {
       </header>
 
       <main className="relative mx-auto w-full max-w-6xl space-y-6 px-4 pb-16 sm:px-6">
-        <section className="grid gap-4 rounded-2xl border border-[var(--triad-line)] bg-white/75 p-4 sm:grid-cols-[1.2fr_0.8fr] sm:p-5">
-          <div>
-            <div className="mb-2 text-xs uppercase tracking-[0.14em] text-[var(--triad-muted)]">
-              Profit take on the $1,000 book
-            </div>
-            <div className="mb-3 text-sm text-[var(--triad-ink)]">
-              Sell at +{profit.toFixed(0)}% from the entry. That is the whole target.
-            </div>
-            <Slider
-              value={[profit]}
-              min={3}
-              max={12}
-              step={1}
-              onValueChange={([v]) => setProfit(v)}
-              onValueCommit={([v]) => void loadBoard(v, stopOn ? stop : null)}
-            />
-          </div>
-          <div className="rounded-xl bg-[var(--triad-wash)] p-3">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <div className="text-sm text-[var(--triad-ink)]">Stop-loss</div>
-                <p className="text-xs text-[var(--triad-muted)]">
-                  Off by default. A hard stop can dump a name that is still basing.
-                </p>
-              </div>
-              <Switch
-                checked={stopOn}
-                onCheckedChange={(on) => {
-                  setStopOn(on);
-                  void loadBoard(profit, on ? stop : null);
-                }}
-              />
-            </div>
-            {stopOn && (
-              <div className="mt-3">
-                <div className="mb-2 text-xs text-[var(--triad-muted)]">Exit if price falls {stop}%</div>
-                <Slider
-                  value={[stop]}
-                  min={4}
-                  max={20}
-                  step={1}
-                  onValueChange={([v]) => setStop(v)}
-                  onValueCommit={([v]) => void loadBoard(profit, v)}
-                />
-              </div>
-            )}
-          </div>
+        <section className="rounded-2xl border border-[var(--triad-line)] bg-white/75 p-4 sm:p-5">
+          <p className="text-sm text-[var(--triad-ink)]">
+            The server sells at +5% from the fill. There is no stop-loss, and the page cannot change either rule.
+          </p>
         </section>
 
         {error && (
@@ -652,7 +592,7 @@ export function TradingDashboard() {
                   A live buy uses $1,000 at the exchange last trade. Monthly True Strength Index and Stoch RSI both have to be at their absolute lows for that stock on the full monthly history and on the last year, with True Strength Index at or below zero and Stoch RSI at or below 8. Confidence must be at least 85. A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open.
                 </p>
                 <p>
-                  The position is sold at the live price once it is up {profit}% from the fill, or immediately if a fresh damaging headline appears. Entry and exit times are that quote&apos;s timestamp, never a date after the trade. Paper only — not a brokerage order and not financial advice.
+                  The position is sold at the live price once it is up 5% from the fill, or immediately if a fresh damaging headline appears. Entry and exit times are that quote&apos;s timestamp, never a date after the trade. Paper only — not a brokerage order and not financial advice.
                 </p>
                 <p className="text-xs">
                   Latest weekly close on this chart: {detail.weekly.at(-1) ? formatDayEt(detail.weekly.at(-1)!.time) : "—"}.

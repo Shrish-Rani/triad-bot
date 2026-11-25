@@ -44,7 +44,9 @@ type MarketSnap = {
 };
 
 const marketCache = new Map<string, MarketSnap>();
-const MARKET_TTL_MS = 45_000;
+const MARKET_TTL_MS = 10 * 60_000;
+
+export const BOOK_POLICY = { profitPct: 5, stopPct: null as number | null };
 
 async function mapPool<T, R>(
   items: T[],
@@ -85,49 +87,12 @@ async function loadMarket(company: Company): Promise<MarketSnap | null> {
   return snap;
 }
 
-async function toRow(company: Company, snap: MarketSnap, params: BookParams): Promise<LeaderRow> {
+async function quoteRow(company: Company, snap: MarketSnap): Promise<LeaderRow> {
   const setup = liveSetup(snap.daily);
   const held = await isOpen(company.symbol);
-  const headlines = setup.buy || held ? await fetchFreshNews(company) : snap.headlines;
-  const news = readNews(company, headlines, Date.now());
   const price = snap.quote?.price ?? snap.daily[snap.daily.length - 1]?.close ?? null;
   const priceTime = snap.quote?.time ?? snap.daily[snap.daily.length - 1]?.time ?? Date.now();
-  let action: BookResult["action"] = "hold";
-  let reasons = [setup.reason];
-  let openPnlPct: number | null = null;
-  if (price != null) {
-    const paper = await reconcilePaper({
-      symbol: company.symbol,
-      name: company.name,
-      price,
-      priceTime,
-      profitPct: params.profitPct,
-      stopPct: params.stopPct,
-      setup,
-      news,
-    });
-    if (paper.state === "opened") action = "buy";
-    else if (paper.state === "open") action = "hold";
-    else if (paper.state === "closed") action = "sell";
-    else if (paper.state === "avoid") action = "avoid";
-    else if (paper.state === "full") action = "hold";
-    if (paper.order && (paper.state === "opened" || paper.state === "open")) {
-      openPnlPct = (price / paper.order.entryPrice - 1) * 100;
-      reasons = [
-        `Bought at $${paper.order.entryPrice.toFixed(2)}.`,
-        paper.order.reason,
-      ];
-    } else if (paper.order && paper.state === "closed") {
-      reasons = [
-        `Sold at $${paper.order.exitPrice?.toFixed(2)} after buying at $${paper.order.entryPrice.toFixed(2)}.`,
-        paper.order.reason,
-      ];
-    } else if (paper.state === "avoid" && news.headline) {
-      reasons = [
-        `${setup.reason} Not bought — damaging headline: ${news.headline.title}`,
-      ];
-    }
-  }
+  const action: BookResult["action"] = held ? "hold" : setup.buy ? "buy" : "hold";
   return {
     symbol: company.symbol,
     name: company.name,
@@ -136,23 +101,20 @@ async function toRow(company: Company, snap: MarketSnap, params: BookParams): Pr
     priceTime,
     changePct: snap.quote?.changePct ?? null,
     action,
-    reasons,
-    newsStatus: news.status,
-    headline: news.headline?.title ?? null,
-    headlineTime: news.headline?.time ?? null,
+    reasons: [setup.reason],
+    newsStatus: "quiet",
+    headline: null,
+    headlineTime: null,
     totalReturnPct: 0,
     endingValue: 1000,
     tradeCount: 0,
     winRate: null,
-    openPnlPct,
+    openPnlPct: null,
     confidence: setup.confidence,
   };
 }
 
-export async function scanSymbols(
-  symbols: string[],
-  params: BookParams,
-): Promise<Leaderboard> {
+export async function scanSymbols(symbols: string[]): Promise<Leaderboard> {
   const wanted = new Set(symbols.map((s) => s.toUpperCase()));
   const universe = loadSp500().filter((c) => wanted.has(c.symbol.toUpperCase()));
   const loaded = await mapPool(universe, 8, async (company) => ({
@@ -185,7 +147,7 @@ export async function scanSymbols(
       });
       continue;
     }
-    rows.push(await toRow(item.company, item.snap, params));
+    rows.push(await quoteRow(item.company, item.snap));
   }
   rows.sort((a, b) => b.confidence - a.confidence || a.symbol.localeCompare(b.symbol));
   return {
@@ -193,9 +155,39 @@ export async function scanSymbols(
     scannedAt: Date.now(),
     failed,
     universe: universe.length,
-    profitPct: params.profitPct,
-    stopPct: params.stopPct,
+    profitPct: BOOK_POLICY.profitPct,
+    stopPct: null,
   };
+}
+
+/** Server-only. Opens and closes paper orders. Not used by public routes. */
+export async function executeSymbols(symbols: string[]): Promise<void> {
+  const wanted = new Set(symbols.map((s) => s.toUpperCase()));
+  const universe = loadSp500().filter((c) => wanted.has(c.symbol.toUpperCase()));
+  const loaded = await mapPool(universe, 4, async (company) => ({
+    company,
+    snap: await loadMarket(company),
+  }));
+  for (const item of loaded) {
+    if (!item.snap) continue;
+    const setup = liveSetup(item.snap.daily);
+    const held = await isOpen(item.company.symbol);
+    const headlines = setup.buy || held ? await fetchFreshNews(item.company) : [];
+    const news = readNews(item.company, headlines, Date.now());
+    const price = item.snap.quote?.price ?? item.snap.daily.at(-1)?.close;
+    const priceTime = item.snap.quote?.time ?? item.snap.daily.at(-1)?.time ?? Date.now();
+    if (price == null) continue;
+    await reconcilePaper({
+      symbol: item.company.symbol,
+      name: item.company.name,
+      price,
+      priceTime: Math.min(priceTime, Date.now()),
+      profitPct: BOOK_POLICY.profitPct,
+      stopPct: null,
+      setup,
+      news,
+    });
+  }
 }
 
 export async function loadCompany(symbol: string, params: BookParams) {

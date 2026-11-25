@@ -13,10 +13,7 @@ async function main() {
     "news",
     headlines.map((h) => `${formatExactEt(h.time)} | ${h.title.slice(0, 90)}`),
   );
-  const board = await scanSymbols(["AAPL", "BA", "NKE", "NVDA"], {
-    profitPct: 5,
-    stopPct: null,
-  });
+  const board = await scanSymbols(["AAPL", "BA", "NKE", "NVDA"]);
   for (const row of board.rows) {
     console.log(row.symbol, row.action, row.price, row.reasons[0]?.slice(0, 140));
   }
