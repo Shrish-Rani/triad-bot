@@ -295,7 +295,7 @@ export function TradingDashboard() {
   const equity = useMemo(() => {
     if (!detail) return null;
     let value = 1000;
-    const points = [{ time: detail.daily[0]?.time ?? Date.now(), value }];
+    const points = [{ time: detail.daily[0]?.time ?? 0, value }];
     for (const trade of detail.trades) {
       value += trade.pnl;
       points.push({ time: trade.exitTime, value });
@@ -730,10 +730,16 @@ function PositionsBook({
             </p>
           </div>
         </div>
-        <EquityChart
-          equity={(snaps.length ? snaps : [{ at: Date.now(), equity: book?.equity ?? 10000 }]).map((s) => s.equity)}
-          times={(snaps.length ? snaps : [{ at: Date.now(), equity: book?.equity ?? 10000 }]).map((s) => s.at)}
-        />
+        {snaps.length > 0 ? (
+          <EquityChart
+            equity={snaps.map((s) => s.equity)}
+            times={snaps.map((s) => s.at)}
+          />
+        ) : (
+          <p className="py-8 text-sm text-[var(--triad-muted)]">
+            The equity line appears after the first saved snapshot.
+          </p>
+        )}
       </div>
     <div className="rounded-2xl border border-[var(--triad-line)] bg-white/85 p-4 sm:p-5">
       <h2 className="font-[family-name:var(--font-display)] text-2xl text-[var(--triad-ink)]">
