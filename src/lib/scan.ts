@@ -2,7 +2,7 @@ import { analyzeBook, refineTradesWithHourly, type BookParams, type BookResult }
 import { readNews, type NewsRead } from "./headlines";
 import { liveSetup } from "./live-signal";
 import { fetchFreshNews } from "./newsfeed";
-import { reconcilePaper } from "./paper";
+import { isOpen, reconcilePaper } from "./paper";
 import { findCompany, loadSp500, type Company } from "./sp500";
 import type { Candle } from "./types";
 import { fetchChart, type Headline, type LiveQuote } from "./yahoo";
@@ -24,6 +24,7 @@ export type LeaderRow = {
   tradeCount: number;
   winRate: number | null;
   openPnlPct: number | null;
+  confidence: number;
 };
 
 export type Leaderboard = {
@@ -65,11 +66,9 @@ async function mapPool<T, R>(
 async function loadMarket(company: Company): Promise<MarketSnap | null> {
   const hit = marketCache.get(company.symbol);
   if (hit && Date.now() - hit.at < MARKET_TTL_MS) return hit;
-  const [chart, headlines] = await Promise.all([
-    fetchChart(company.yahoo, "1d", "5y"),
-    fetchFreshNews(company),
-  ]);
+  const chart = await fetchChart(company.yahoo, "1d", "10y");
   if (!chart || chart.candles.length < 80) return hit ?? null;
+  const headlines: Headline[] = [];
   const now = Date.now() + 60_000;
   const snap: MarketSnap = {
     at: Date.now(),
@@ -87,8 +86,10 @@ async function loadMarket(company: Company): Promise<MarketSnap | null> {
 }
 
 async function toRow(company: Company, snap: MarketSnap, params: BookParams): Promise<LeaderRow> {
-  const news = readNews(company, snap.headlines, Date.now());
   const setup = liveSetup(snap.daily);
+  const held = await isOpen(company.symbol);
+  const headlines = setup.buy || held ? await fetchFreshNews(company) : snap.headlines;
+  const news = readNews(company, headlines, Date.now());
   const price = snap.quote?.price ?? snap.daily[snap.daily.length - 1]?.close ?? null;
   const priceTime = snap.quote?.time ?? snap.daily[snap.daily.length - 1]?.time ?? Date.now();
   let action: BookResult["action"] = "hold";
@@ -109,6 +110,7 @@ async function toRow(company: Company, snap: MarketSnap, params: BookParams): Pr
     else if (paper.state === "open") action = "hold";
     else if (paper.state === "closed") action = "sell";
     else if (paper.state === "avoid") action = "avoid";
+    else if (paper.state === "full") action = "hold";
     if (paper.order && (paper.state === "opened" || paper.state === "open")) {
       openPnlPct = (price / paper.order.entryPrice - 1) * 100;
       reasons = [
@@ -126,12 +128,6 @@ async function toRow(company: Company, snap: MarketSnap, params: BookParams): Pr
       ];
     }
   }
-  const book = analyzeBook(
-    snap.daily,
-    news,
-    params,
-    snap.quote ? { price: snap.quote.price, time: snap.quote.time } : undefined,
-  );
   return {
     symbol: company.symbol,
     name: company.name,
@@ -144,11 +140,12 @@ async function toRow(company: Company, snap: MarketSnap, params: BookParams): Pr
     newsStatus: news.status,
     headline: news.headline?.title ?? null,
     headlineTime: news.headline?.time ?? null,
-    totalReturnPct: book.totalReturnPct,
-    endingValue: book.endingValue,
-    tradeCount: book.trades.filter((t) => t.closed).length,
-    winRate: book.winRate,
+    totalReturnPct: 0,
+    endingValue: 1000,
+    tradeCount: 0,
+    winRate: null,
     openPnlPct,
+    confidence: setup.confidence,
   };
 }
 
@@ -184,12 +181,13 @@ export async function scanSymbols(
         tradeCount: 0,
         winRate: null,
         openPnlPct: null,
+        confidence: 0,
       });
       continue;
     }
     rows.push(await toRow(item.company, item.snap, params));
   }
-  rows.sort((a, b) => b.totalReturnPct - a.totalReturnPct);
+  rows.sort((a, b) => b.confidence - a.confidence || a.symbol.localeCompare(b.symbol));
   return {
     rows,
     scannedAt: Date.now(),

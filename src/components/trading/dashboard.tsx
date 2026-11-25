@@ -32,6 +32,7 @@ type LeaderRow = {
   tradeCount: number;
   winRate: number | null;
   openPnlPct: number | null;
+  confidence?: number;
 };
 
 type Board = {
@@ -102,6 +103,18 @@ type PaperOrder = {
   exitReason: string | null;
   lastPrice: number | null;
   lastPriceTime: number | null;
+  confidence: number | null;
+  targetPrice: number | null;
+};
+
+type BookView = {
+  orders: PaperOrder[];
+  alerts: { id: number; at: number; kind: string; symbol: string | null; message: string; price: number | null }[];
+  snapshots: { at: number; equity: number; cash: number; openCount: number }[];
+  cash: number;
+  equity: number;
+  openCount: number;
+  maxOpen: number;
 };
 
 export function TradingDashboard() {
@@ -117,7 +130,7 @@ export function TradingDashboard() {
   const [detail, setDetail] = useState<Detail | null>(null);
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
-  const [orders, setOrders] = useState<PaperOrder[]>([]);
+  const [book, setBook] = useState<BookView | null>(null);
   const runId = useRef(0);
 
   const loadBoard = useCallback(async (profitPct: number, stopPct: number | null) => {
@@ -163,8 +176,7 @@ export function TradingDashboard() {
         });
         const posRes = await fetch("/api/positions", { cache: "no-store" });
         if (posRes.ok && runId.current === id) {
-          const body = (await posRes.json()) as { orders: PaperOrder[] };
-          setOrders(body.orders);
+          setBook((await posRes.json()) as BookView);
         }
       }
       if (runId.current !== id) return;
@@ -176,8 +188,30 @@ export function TradingDashboard() {
   }, []);
 
   useEffect(() => {
+    void fetch("/api/positions", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((body: BookView | null) => {
+        if (body) setBook(body);
+      })
+      .catch(() => undefined);
     void loadBoard(5, null);
   }, [loadBoard]);
+
+  useEffect(() => {
+    const timer = setInterval(() => {
+      const q = new URLSearchParams({
+        profitPct: String(profit),
+        stopPct: stopOn ? String(stop) : "off",
+      });
+      void fetch(`/api/mark?${q}`, { cache: "no-store" })
+        .then((res) => (res.ok ? res.json() : null))
+        .then((body: BookView | null) => {
+          if (body) setBook(body);
+        })
+        .catch(() => undefined);
+    }, 45_000);
+    return () => clearInterval(timer);
+  }, [profit, stop, stopOn]);
 
   const loadDetail = useCallback(
     async (symbol: string) => {
@@ -280,7 +314,7 @@ export function TradingDashboard() {
                 TRIAD
               </p>
               <p className="mt-2 max-w-2xl text-base text-[var(--triad-muted)] sm:text-lg">
-                Paper money, real prices. TRIAD buys $1,000 of a name at Yahoo&apos;s last trade only when at least two of RSI, True Strength Index, and Stoch RSI are at a 2-week, 1-month, or 1-year low. It sells that lot at +{profit}%, or sooner if today&apos;s headline is damaging.
+                Paper money at real last-trade prices. A buy happens only when monthly True Strength Index and Stoch RSI are both at their absolute lows on the month and the year, and the confidence score clears 85. At most 10 positions. Sells at +{profit}%.
               </p>
             </div>
             <Button
@@ -356,11 +390,11 @@ export function TradingDashboard() {
         {loading && !board && (
           <div className="flex items-center gap-2 rounded-xl border border-[var(--triad-line)] bg-white/70 px-4 py-8 text-[var(--triad-muted)]">
             <Loader2 className="size-4 animate-spin" />
-            Pulling Yahoo Finance prices and headlines for the full S&amp;P 500…
+            Reading 10 years of monthly prices for the S&amp;P 500. Buys stay empty until True Strength Index and Stoch RSI are both at a real low.
           </div>
         )}
 
-        <PositionsBook orders={orders} quotes={board?.rows ?? []} />
+        <PositionsBook book={book} quotes={board?.rows ?? []} />
 
         {board && (
           <>
@@ -424,7 +458,7 @@ export function TradingDashboard() {
                       <th className="py-2 pr-3 font-medium">Last trade</th>
                       <th className="py-2 pr-3 font-medium">Action</th>
                       <th className="py-2 pr-3 font-medium">News</th>
-                      <th className="py-2 pr-3 font-medium">Study</th>
+                      <th className="py-2 pr-3 font-medium">Confidence</th>
                       <th className="py-2 font-medium">Open</th>
                     </tr>
                   </thead>
@@ -465,9 +499,8 @@ export function TradingDashboard() {
                               "No headline in the last 16 hours"
                             )}
                           </td>
-                          <td className={`py-2.5 pr-3 font-mono ${row.totalReturnPct >= 0 ? "text-[#0f766e]" : "text-[#c2410c]"}`}>
-                            {row.totalReturnPct >= 0 ? "+" : ""}
-                            {row.totalReturnPct.toFixed(1)}%
+                          <td className="py-2.5 pr-3 font-mono">
+                            {row.confidence ?? 0}/100
                           </td>
                           <td className="py-2.5 font-mono text-xs">
                             {row.openPnlPct == null
@@ -607,7 +640,7 @@ export function TradingDashboard() {
               </TabsList>
               <TabsContent value="trades">
                 <NameOrders
-                  orders={orders.filter((order) => order.symbol === detail.company.symbol)}
+                  orders={(book?.orders ?? []).filter((order) => order.symbol === detail.company.symbol)}
                   quote={board?.rows.find((row) => row.symbol === detail.company.symbol)}
                 />
               </TabsContent>
@@ -616,7 +649,7 @@ export function TradingDashboard() {
                   <strong className="text-[var(--triad-ink)]">True Strength Index</strong> is William Blau&apos;s double-smoothed momentum, not a trend-strength score. Weekly TSI uses 25 and 13, with a 7-period signal. RSI and Stoch RSI are the standard 14-period studies.
                 </p>
                 <p>
-                  A live buy uses $1,000 of paper money at the exchange last trade. It requires at least two of RSI, True Strength Index, and Stoch RSI to be at a relative low on a 2-week, 1-month, or 1-year window, and still washed out in absolute terms (RSI at or under 40, TSI at or under 0, Stoch RSI at or under 25). A damaging headline from the last 16 hours blocks the buy.
+                  A live buy uses $1,000 at the exchange last trade. Monthly True Strength Index and Stoch RSI both have to be at their absolute lows for that stock on the full monthly history and on the last year, with True Strength Index at or below zero and Stoch RSI at or below 8. Confidence must be at least 85. A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open.
                 </p>
                 <p>
                   The position is sold at the live price once it is up {profit}% from the fill, or immediately if a fresh damaging headline appears. Entry and exit times are that quote&apos;s timestamp, never a date after the trade. Paper only — not a brokerage order and not financial advice.
@@ -673,31 +706,52 @@ function ActionBadge({ action }: { action: Action }) {
 }
 
 function PositionsBook({
-  orders,
+  book,
   quotes,
 }: {
-  orders: PaperOrder[];
+  book: BookView | null;
   quotes: LeaderRow[];
 }) {
+  const orders = book?.orders ?? [];
   const open = orders.filter((order) => order.status === "open");
   const closed = orders.filter((order) => order.status === "closed");
+  const snaps = book?.snapshots ?? [];
   return (
-    <section className="rounded-2xl border border-[var(--triad-line)] bg-white/85 p-4 sm:p-5">
+    <section className="space-y-4">
+      <div className="rounded-2xl border border-[var(--triad-line)] bg-white/85 p-4 sm:p-5">
+        <div className="mb-3 flex flex-wrap items-end justify-between gap-3">
+          <div>
+            <div className="text-xs uppercase tracking-[0.14em] text-[var(--triad-muted)]">Portfolio</div>
+            <div className="font-[family-name:var(--font-display)] text-4xl text-[var(--triad-ink)]">
+              ${(book?.equity ?? 10000).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+            </div>
+            <p className="text-xs text-[var(--triad-muted)]">
+              Cash ${((book?.cash ?? 10000)).toLocaleString(undefined, { maximumFractionDigits: 0 })} · {book?.openCount ?? 0}/{book?.maxOpen ?? 10} slots · saved, not reset on refresh
+            </p>
+          </div>
+        </div>
+        <EquityChart
+          equity={(snaps.length ? snaps : [{ at: Date.now(), equity: book?.equity ?? 10000 }]).map((s) => s.equity)}
+          times={(snaps.length ? snaps : [{ at: Date.now(), equity: book?.equity ?? 10000 }]).map((s) => s.at)}
+        />
+      </div>
+    <div className="rounded-2xl border border-[var(--triad-line)] bg-white/85 p-4 sm:p-5">
       <h2 className="font-[family-name:var(--font-display)] text-2xl text-[var(--triad-ink)]">
         Positions
       </h2>
       <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
-        Live paper orders only. Each buy is $1,000 at the real last trade. Nothing in this list is a backtest, and a fill is never dated after that trade.
+        A buy is $1,000 at the exchange last trade, and only when monthly True Strength Index and Stoch RSI are both at their absolute month and year lows with confidence of at least 85. Open positions are capped at 10.
       </p>
       <Tabs defaultValue="open" className="mt-4">
         <TabsList className="bg-[var(--triad-wash)]">
           <TabsTrigger value="open">Open ({open.length})</TabsTrigger>
           <TabsTrigger value="closed">Completed ({closed.length})</TabsTrigger>
+          <TabsTrigger value="alerts">Alerts ({book?.alerts.length ?? 0})</TabsTrigger>
         </TabsList>
         <TabsContent value="open" className="mt-4">
           {open.length === 0 ? (
             <p className="py-6 text-sm text-[var(--triad-muted)]">
-              No open paper buys yet. A name is bought only when at least two of RSI, True Strength Index, and Stoch RSI are at a 2-week, 1-month, or 1-year low, and today&apos;s headline is not damaging.
+              No open paper buys. Nothing in the S&amp;P 500 is at an absolute month-and-year low for both True Strength Index and Stoch RSI right now, or the open slots are already full.
             </p>
           ) : (
             <div className="grid gap-3">
@@ -724,7 +778,26 @@ function PositionsBook({
             </div>
           )}
         </TabsContent>
+        <TabsContent value="alerts" className="mt-4">
+          {(book?.alerts.length ?? 0) === 0 ? (
+            <p className="py-6 text-sm text-[var(--triad-muted)]">
+              Alerts show up when a lot is bought, sold, blocked by a headline, or skipped because 10 positions are already open.
+            </p>
+          ) : (
+            <ul className="space-y-2">
+              {book?.alerts.map((alert) => (
+                <li key={alert.id} className="rounded-lg bg-[var(--triad-wash)] px-3 py-2 text-sm">
+                  <div className="text-[11px] uppercase tracking-wider text-[var(--triad-muted)]">
+                    {alert.kind} · {formatExactEt(alert.at)}
+                  </div>
+                  <div className="text-[var(--triad-ink)]">{alert.message}</div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </TabsContent>
       </Tabs>
+    </div>
     </section>
   );
 }
@@ -754,6 +827,18 @@ function OpenCard({ order, quote }: { order: PaperOrder; quote?: LeaderRow }) {
             {pnl == null ? "Waiting for the quote" : `${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}%`}
             {nowTime ? ` · ${formatExactEt(nowTime)}` : ""}
           </div>
+        </div>
+      </div>
+      <div className="mt-3">
+        <div className="mb-1 flex justify-between text-[11px] uppercase tracking-wider text-[var(--triad-muted)]">
+          <span>Confidence</span>
+          <span>{order.confidence ?? "—"}/100</span>
+        </div>
+        <div className="h-1.5 overflow-hidden rounded-full bg-[var(--triad-wash)]">
+          <div
+            className="h-full bg-[#0f766e]"
+            style={{ width: `${Math.max(0, Math.min(100, order.confidence ?? 0))}%` }}
+          />
         </div>
       </div>
       <p className="mt-3 text-sm text-[var(--triad-ink)]">{order.reason}</p>

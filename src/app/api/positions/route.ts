@@ -1,7 +1,8 @@
 import { NextResponse } from "next/server";
-import { listPaperOrders } from "@/lib/paper";
+import { bookState, saveSnapshot } from "@/lib/paper";
 
 export async function GET() {
-  const orders = await listPaperOrders();
-  return NextResponse.json({ orders });
+  await saveSnapshot();
+  const book = await bookState();
+  return NextResponse.json(book);
 }

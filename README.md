@@ -1,10 +1,10 @@
 # TRIAD — S&P 500 weekly book
 
-Paper-trading book for every current S&P 500 company. Each live buy is $1,000 at Yahoo Finance's last trade, and only when at least two of **RSI**, **True Strength Index**, and **Stochastic RSI** are at a relative low on a 2-week, 1-month, or 1-year window. It sells that lot at about +5%, or sooner if a headline from the last 16 hours is damaging. Positions and completed orders are the live paper book. They are not a historical backtest, and a fill is never dated after the trade.
+Paper-trading book for every S&P 500 company. It buys $1,000 at the live last trade only when monthly **True Strength Index** and **Stoch RSI** are both at that stock's absolute low on the full monthly history and on the last year, with confidence of at least 85. At most 10 positions. It sells at about +5% or on a damaging headline from the last 16 hours. Cash, positions, alerts, and the portfolio graph are stored in the app database, so they survive a refresh. Fills use the exchange timestamp and are never dated after the trade.
 
 True Strength Index here is William Blau's double-smoothed momentum (`TSI = 100 × EMA(EMA(momentum)) / EMA(EMA(|momentum|))`), not a trend-strength score.
 
-Prices, session timestamps, and headlines come from Yahoo Finance. Live quotes use the exchange last-trade time. Profit-taking fills inside the last two years use the hourly bar that first traded through the target. Older fills are marked at that session's 4:00 PM ET close. A stop-loss is available and off unless you turn it on.
+Prices and last-trade timestamps come from Yahoo Finance. Headlines are company stories from the last 16 hours. Open positions are marked again about every 45 seconds. A stop-loss is available and off unless you turn it on.
 
 ## Run locally
 
@@ -13,13 +13,13 @@ npm install
 npm run dev
 ```
 
-Open [http://localhost:3847](http://localhost:3847). The first load requests a daily history and recent headlines for all 503 names, so it takes a bit. After that, quotes are reused for about 45 seconds.
+Open [http://localhost:3847](http://localhost:3847). The first pass reads 10 years of daily prices for all 503 names. Headlines are fetched only for names that actually qualify or are already held. The published app keeps the book in Postgres.
 
 ## Rules
 
-- **Buy** when weekly RSI, TSI, and Stoch RSI cluster at pre-surge lows (capped at RSI 35, TSI ≤ 0, Stoch RSI 20), the monthly set is in its lower half, and at least one weekly oscillator has turned up. Adverse headlines block the buy.
-- **Sell** at the profit target (default 5% on a $1,000 book) or on a damaging company headline.
-- One position at a time. Weekly RSI must recover through 50 before the next buy.
+- **Buy** when monthly True Strength Index is at or below 0 and Stoch RSI is at or below 8, and both are at their absolute lows on the monthly history and on the last 12 months. Confidence must be at least 85. A damaging headline blocks the buy. At most 10 open lots, $1,000 each, from a $10,000 cash book.
+- **Sell** at the profit target (default 5%) or on a damaging headline from the last 16 hours.
+- Alerts record buys, sells, blocked setups, and a full book.
 
 The leaderboard ranks the $1,000 paper book by strategy return.
 

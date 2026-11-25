@@ -42,6 +42,7 @@ export function EquityChart({ equity, times }: Props) {
             tickLine={false}
           />
           <YAxis
+            domain={[(min: number) => Math.max(0, min - 250), (max: number) => max + 250]}
             tickFormatter={(v) => `$${Math.round(Number(v)).toLocaleString()}`}
             width={64}
             tick={{ fill: "#5b6b6e", fontSize: 11 }}

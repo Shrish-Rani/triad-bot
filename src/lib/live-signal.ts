@@ -1,92 +1,145 @@
 import { calcRsi, calcStochRsi, calcTsi } from "./indicators";
+import { etMonthKey } from "./time";
 import type { Candle } from "./types";
-
-export type OscillatorHit = {
-  name: string;
-  window: "2-week" | "1-month" | "1-year";
-  value: number;
-  low: number;
-};
 
 export type LiveSetup = {
   buy: boolean;
-  hits: OscillatorHit[];
+  confidence: number;
   rsi: number | null;
   tsi: number | null;
   stoch: number | null;
+  monthTsi: number | null;
+  monthStoch: number | null;
+  yearTsiLow: number | null;
+  yearStochLow: number | null;
   reason: string;
 };
 
-const WINDOWS: { id: OscillatorHit["window"]; bars: number }[] = [
-  { id: "2-week", bars: 10 },
-  { id: "1-month", bars: 21 },
-  { id: "1-year", bars: 252 },
-];
+type Bar = { time: number; close: number };
 
-function relativeLow(
-  values: (number | null)[],
-  bars: number,
-  absoluteCeiling: number,
-): { ok: boolean; current: number; low: number } | null {
-  if (values.length < 8) return null;
-  const current = values[values.length - 1];
-  if (current == null || !Number.isFinite(current)) return null;
-  const window = values.slice(-bars);
-  const nums = window.filter((v): v is number => v != null && Number.isFinite(v));
-  if (nums.length < Math.min(8, bars)) return null;
-  const low = Math.min(...nums);
-  const high = Math.max(...nums);
-  const tol = Math.max(0.4, (high - low) * 0.08);
-  const ok = current <= low + tol && current <= absoluteCeiling;
-  return { ok, current, low };
+function monthlyCloses(daily: Candle[]): Bar[] {
+  const now = Date.now() + 60_000;
+  const bars: Bar[] = [];
+  let key = "";
+  for (const day of daily) {
+    if (day.time > now) continue;
+    const next = etMonthKey(day.time);
+    if (next !== key) {
+      key = next;
+      bars.push({ time: day.time, close: day.close });
+    } else {
+      const last = bars[bars.length - 1];
+      last.close = day.close;
+      last.time = day.time;
+    }
+  }
+  return bars;
+}
+
+function finite(values: (number | null)[]): number[] {
+  return values.filter((v): v is number => v != null && Number.isFinite(v));
+}
+
+/** 1 when current is the low, 0 when it is the high. */
+function extremity(current: number, values: number[]): number {
+  const low = Math.min(...values);
+  const high = Math.max(...values);
+  if (high === low) return 1;
+  return Math.min(1, Math.max(0, (high - current) / (high - low)));
+}
+
+/**
+ * Absolute low: the latest print is the minimum of the window,
+ * allowing only a sliver of the historical range above that minimum.
+ */
+function atAbsoluteLow(current: number | null, window: number[]): boolean {
+  if (current == null || window.length < 8) return false;
+  const low = Math.min(...window);
+  const high = Math.max(...window);
+  const span = high - low;
+  const slack = Math.max(span * 0.015, 0.25);
+  return current <= low + slack;
 }
 
 export function liveSetup(daily: Candle[]): LiveSetup {
-  const now = Date.now() + 60_000;
-  const closes = daily.filter((c) => c.time <= now).map((c) => c.close);
+  const months = monthlyCloses(daily);
+  const closes = months.map((bar) => bar.close);
+  const empty: LiveSetup = {
+    buy: false,
+    confidence: 0,
+    rsi: null,
+    tsi: null,
+    stoch: null,
+    monthTsi: null,
+    monthStoch: null,
+    yearTsiLow: null,
+    yearStochLow: null,
+    reason: "Not enough monthly history to judge an absolute low.",
+  };
+  if (closes.length < 36) return empty;
+
   const rsi = calcRsi(closes, 14);
   const { tsi } = calcTsi(closes, 25, 13, 7);
   const { k } = calcStochRsi(closes, 14, 14, 3, 3);
   const last = closes.length - 1;
-  const oscillators: { name: OscillatorHit["name"]; values: (number | null)[]; ceiling: number }[] = [
-    { name: "RSI", values: rsi, ceiling: 40 },
-    { name: "True Strength Index", values: tsi, ceiling: 0 },
-    { name: "Stoch RSI", values: k, ceiling: 25 },
-  ];
+  const tsiNow = tsi[last];
+  const stochNow = k[last];
+  const rsiNow = rsi[last];
 
-  const hits: OscillatorHit[] = [];
-  for (const osc of oscillators) {
-    for (const window of WINDOWS) {
-      const stat = relativeLow(osc.values, window.bars, osc.ceiling);
-      if (!stat?.ok) continue;
-      hits.push({
-        name: osc.name,
-        window: window.id,
-        value: stat.current,
-        low: stat.low,
-      });
-      break;
-    }
-  }
+  const tsiAll = finite(tsi);
+  const stochAll = finite(k);
+  const rsiAll = finite(rsi);
+  const tsiYear = finite(tsi.slice(-12));
+  const stochYear = finite(k.slice(-12));
+  const rsiYear = finite(rsi.slice(-12));
 
-  const buy = hits.length >= 2;
-  const reason = buy
-    ? `${hits
-        .map(
-          (hit) =>
-            `${hit.name} is at its ${hit.window} low (${hit.value.toFixed(1)}, window low ${hit.low.toFixed(1)})`,
-        )
-        .join(". ")}.`
-    : hits.length === 1
-      ? `Only ${hits[0].name} is at a relative low (${hits[0].window}). A buy needs two.`
-      : "Fewer than two of RSI, True Strength Index, and Stoch RSI are at a 2-week, 1-month, or 1-year low.";
+  const tsiMonthOk = atAbsoluteLow(tsiNow, tsiAll);
+  const stochMonthOk = atAbsoluteLow(stochNow, stochAll);
+  const tsiYearOk = atAbsoluteLow(tsiNow, tsiYear);
+  const stochYearOk = atAbsoluteLow(stochNow, stochYear);
+  const washed =
+    tsiNow != null && tsiNow <= 0 && stochNow != null && stochNow <= 8;
+  const linedUp =
+    washed && tsiMonthOk && stochMonthOk && tsiYearOk && stochYearOk;
+
+  const tsiScore = tsiNow == null || tsiAll.length < 8 ? 0 : extremity(tsiNow, tsiAll);
+  const stochScore = stochNow == null || stochAll.length < 8 ? 0 : extremity(stochNow, stochAll);
+  const rsiScore = rsiNow == null || rsiAll.length < 8 ? 0 : extremity(rsiNow, rsiAll);
+  const yearScore =
+    tsiYearOk && stochYearOk ? 1 : (tsiYearOk ? 0.5 : 0) + (stochYearOk ? 0.5 : 0);
+
+  const confidence = Math.max(
+    0,
+    Math.min(100, Math.round(tsiScore * 40 + stochScore * 40 + yearScore * 12 + rsiScore * 8)),
+  );
+
+  const yearTsiLow = tsiYear.length ? Math.min(...tsiYear) : null;
+  const yearStochLow = stochYear.length ? Math.min(...stochYear) : null;
+
+  const parts = [
+    tsiNow == null
+      ? "Monthly True Strength Index is not ready."
+      : `Monthly True Strength Index ${tsiNow.toFixed(1)} versus its year low ${yearTsiLow?.toFixed(1) ?? "—"} and its history low ${tsiAll.length ? Math.min(...tsiAll).toFixed(1) : "—"}.`,
+    stochNow == null
+      ? "Monthly Stoch RSI is not ready."
+      : `Monthly Stoch RSI ${stochNow.toFixed(1)} versus its year low ${yearStochLow?.toFixed(1) ?? "—"} and its history low ${stochAll.length ? Math.min(...stochAll).toFixed(1) : "—"}.`,
+    rsiNow == null ? "" : `Monthly RSI ${rsiNow.toFixed(1)} (year low ${rsiYear.length ? Math.min(...rsiYear).toFixed(1) : "—"}).`,
+  ].filter(Boolean);
+
+  const reason = linedUp
+    ? `Confidence ${confidence}. True Strength Index and Stoch RSI are both at their absolute lows on the month and the year. ${parts.join(" ")}`
+    : `Confidence ${confidence}. No buy — True Strength Index and Stoch RSI are not both sitting on their month and year lows. ${parts.join(" ")}`;
 
   return {
-    buy,
-    hits,
-    rsi: last >= 0 ? rsi[last] : null,
-    tsi: last >= 0 ? tsi[last] : null,
-    stoch: last >= 0 ? k[last] : null,
+    buy: linedUp && confidence >= 85,
+    confidence,
+    rsi: rsiNow,
+    tsi: tsiNow,
+    stoch: stochNow,
+    monthTsi: tsiNow,
+    monthStoch: stochNow,
+    yearTsiLow,
+    yearStochLow,
     reason,
   };
 }
