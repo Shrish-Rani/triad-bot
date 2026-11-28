@@ -330,7 +330,7 @@ export function TradingDashboard() {
         {loading && !board && (
           <div className="flex items-center gap-2 rounded-xl border border-[var(--triad-line)] bg-white/70 px-4 py-8 text-[var(--triad-muted)]">
             <Loader2 className="size-4 animate-spin" />
-            Reading 10 years of monthly prices for the S&amp;P 500. Buys stay empty until True Strength Index and Stoch RSI are both at a real low.
+            Reading 10 years of monthly prices for the S&amp;P 500, Invesco QQQ, and the Nasdaq Composite. Buys stay empty until True Strength Index and Stoch RSI are both at a real low.
           </div>
         )}
 
@@ -724,7 +724,7 @@ function PositionsBook({
         <TabsContent value="open" className="mt-4">
           {open.length === 0 ? (
             <p className="py-6 text-sm text-[var(--triad-muted)]">
-              No open paper buys. Nothing in the S&amp;P 500 is at an absolute month-and-year low for both True Strength Index and Stoch RSI right now, or the open slots are already full.
+              No open paper buys. Nothing in the S&amp;P 500, Invesco QQQ, or the Nasdaq Composite is at an absolute month-and-year low for both True Strength Index and Stoch RSI right now, or the open slots are already full.
             </p>
           ) : (
             <div className="grid gap-3">

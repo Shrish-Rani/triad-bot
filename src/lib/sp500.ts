@@ -14,7 +14,24 @@ const ALIASES: Record<string, string[]> = {
   META: ["facebook"],
   "BRK.B": ["berkshire"],
   "BF.B": ["brown-forman", "forman"],
+  QQQ: ["qqq", "invesco", "nasdaq-100"],
+  "^IXIC": ["nasdaq", "ixic", "composite"],
 };
+
+const EXTRA: Company[] = [
+  {
+    symbol: "QQQ",
+    yahoo: "QQQ",
+    name: "Invesco QQQ Trust",
+    sector: "Nasdaq-100 ETF",
+  },
+  {
+    symbol: "^IXIC",
+    yahoo: "^IXIC",
+    name: "Nasdaq Composite",
+    sector: "Index",
+  },
+];
 
 let cached: Company[] | null = null;
 
@@ -72,6 +89,8 @@ export function loadSp500(): Company[] {
         sector: (r[g] ?? "").trim(),
       };
     });
+  const seen = new Set(cached.map((company) => company.symbol.toUpperCase()));
+  cached = [...EXTRA.filter((company) => !seen.has(company.symbol.toUpperCase())), ...cached];
   return cached;
 }
 
@@ -107,7 +126,7 @@ export function nameNeedles(company: Company): string[] {
   const words = cleaned
     .split(/\s+/)
     .filter((w) => w.length >= 4 && !STOP.has(w));
-  const ticker = company.symbol.toLowerCase().replace(".", "");
+  const ticker = company.symbol.toLowerCase().replaceAll(".", "").replaceAll("^", "");
   const aliases = ALIASES[company.symbol] ?? [];
   const shortName = cleaned.length <= 5 ? [cleaned.replace(/\s+/g, "")] : [];
   return Array.from(new Set([ticker, ...words, ...aliases, ...shortName]));

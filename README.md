@@ -1,6 +1,6 @@
 # TRIAD — S&P 500 weekly book
 
-Paper-trading book for every S&P 500 company. It buys $1,000 at the live last trade only when monthly **True Strength Index** and **Stoch RSI** are both at that stock's absolute low on the full monthly history and on the last year, with confidence of at least 85. At most 10 positions. It sells at about +5% or on a damaging headline from the last 16 hours. Cash, positions, alerts, and the portfolio graph are stored in the app database, so they survive a refresh. Fills use the exchange timestamp and are never dated after the trade.
+Paper-trading book for every S&P 500 company, plus Invesco QQQ (QQQ) and the Nasdaq Composite (^IXIC). It buys $1,000 at the live last trade only when monthly **True Strength Index** and **Stoch RSI** are both at that stock's absolute low on the full monthly history and on the last year, with confidence of at least 85. At most 10 positions. It sells at about +5% or on a damaging headline from the last 16 hours. Cash, positions, alerts, and the portfolio graph are stored in the app database, so they survive a refresh. Fills use the exchange timestamp and are never dated after the trade.
 
 True Strength Index here is William Blau's double-smoothed momentum (`TSI = 100 × EMA(EMA(momentum)) / EMA(EMA(|momentum|))`), not a trend-strength score.
 
