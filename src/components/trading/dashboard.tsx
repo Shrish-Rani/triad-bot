@@ -33,6 +33,21 @@ type LeaderRow = {
   confidence?: number;
 };
 
+type Replay = {
+  symbol: string;
+  name: string;
+  entryTime: number;
+  entryPrice: number;
+  exitTime: number | null;
+  exitPrice: number | null;
+  pnlPct: number | null;
+  closed: boolean;
+  tsi: number;
+  stoch: number;
+  rsi: number | null;
+  confidence: number;
+};
+
 type Board = {
   rows: LeaderRow[];
   scannedAt: number;
@@ -40,6 +55,7 @@ type Board = {
   universe: number;
   profitPct: number;
   stopPct: number | null;
+  replays?: Replay[];
 };
 
 type Trade = {
@@ -126,12 +142,15 @@ export function TradingDashboard() {
   const [detailError, setDetailError] = useState<string | null>(null);
   const [detailLoading, setDetailLoading] = useState(false);
   const [book, setBook] = useState<BookView | null>(null);
+  const [replays, setReplays] = useState<Replay[]>([]);
+  const [showReplay, setShowReplay] = useState(true);
   const runId = useRef(0);
 
   const loadBoard = useCallback(async () => {
     const id = ++runId.current;
     setLoading(true);
     setError(null);
+    setReplays([]);
     try {
       const uniRes = await fetch("/api/universe", { cache: "no-store" });
       if (!uniRes.ok) throw new Error(`Universe failed (${uniRes.status})`);
@@ -152,9 +171,18 @@ export function TradingDashboard() {
             return (await res.json()) as Board;
           }),
         );
+        const found: Replay[] = [];
         for (const part of boards) {
           rows.push(...part.rows);
           failed += part.failed;
+          found.push(...(part.replays ?? []));
+        }
+        if (found.length) {
+          setReplays((prev) => {
+            const map = new Map(prev.map((trade) => [`${trade.symbol}-${trade.entryTime}`, trade]));
+            for (const trade of found) map.set(`${trade.symbol}-${trade.entryTime}`, trade);
+            return [...map.values()].sort((a, b) => b.entryTime - a.entryTime);
+          });
         }
         if (runId.current !== id) return;
         setBoard({
@@ -335,6 +363,12 @@ export function TradingDashboard() {
         )}
 
         <PositionsBook book={book} quotes={board?.rows ?? []} />
+        <ReplayPanel
+          replays={replays}
+          open={showReplay}
+          onToggle={() => setShowReplay((value) => !value)}
+          loading={loading}
+        />
 
         {board && (
           <>
@@ -642,6 +676,133 @@ function ActionBadge({ action }: { action: Action }) {
     <span className={`inline-flex rounded-full px-2 py-0.5 text-[11px] font-medium uppercase ${cls}`}>
       {action}
     </span>
+  );
+}
+
+function replayCurve(trades: Replay[]): { equity: number[]; times: number[] } {
+  const events: { time: number; kind: "in" | "out"; trade: Replay }[] = [];
+  for (const trade of trades) {
+    events.push({ time: trade.entryTime, kind: "in", trade });
+    if (trade.closed && trade.exitTime != null && trade.pnlPct != null) {
+      events.push({ time: trade.exitTime, kind: "out", trade });
+    }
+  }
+  events.sort((a, b) => a.time - b.time || (a.kind === "out" ? -1 : 1));
+  let cash = 10000;
+  const open = new Set<string>();
+  const equity = [10000];
+  const times = [events[0]?.time ?? trades[0]?.entryTime ?? 0];
+  for (const event of events) {
+    const key = `${event.trade.symbol}-${event.trade.entryTime}`;
+    if (event.kind === "in") {
+      if (open.has(key) || open.size >= 10 || cash < 1000) continue;
+      cash -= 1000;
+      open.add(key);
+    } else if (open.has(key)) {
+      cash += 1000 * (1 + (event.trade.pnlPct ?? 0) / 100);
+      open.delete(key);
+    }
+    equity.push(cash + open.size * 1000);
+    times.push(event.time);
+  }
+  return { equity, times };
+}
+
+function ReplayPanel({
+  replays,
+  open,
+  onToggle,
+  loading,
+}: {
+  replays: Replay[];
+  open: boolean;
+  onToggle: () => void;
+  loading: boolean;
+}) {
+  const recent = replays.slice(0, 10);
+  const curve = replayCurve(replays);
+  const closed = replays.filter((trade) => trade.closed);
+  const wins = closed.filter((trade) => (trade.pnlPct ?? 0) > 0).length;
+  return (
+    <section className="rounded-2xl border border-[var(--triad-line)] bg-white/85 p-4 sm:p-5">
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-[family-name:var(--font-display)] text-2xl text-[var(--triad-ink)]">
+            Historical replay
+          </h2>
+          <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
+            Past months when the same monthly True Strength Index and Stoch RSI rule fired. This is not the live account. Each taken signal is a $1,000 lot, sold at +5%, with at most 10 open at once.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={onToggle}
+          className="rounded-full bg-[var(--triad-ink)] px-3 py-1.5 text-xs text-white"
+        >
+          {open ? "Hide sample signals" : "View sample historical signals"}
+        </button>
+      </div>
+      {open && (
+        <div className="mt-4 space-y-4">
+          {replays.length === 0 ? (
+            <p className="text-sm text-[var(--triad-muted)]">
+              {loading
+                ? "Historical signals appear as each batch of prices loads."
+                : "No past month in the loaded names met the absolute-low rule."}
+            </p>
+          ) : (
+            <>
+              <p className="text-xs text-[var(--triad-muted)]">
+                {replays.length} past signals loaded · {closed.length} reached +5% · {closed.length ? `${((wins / closed.length) * 100).toFixed(0)}% of those exits` : "none closed yet"}
+              </p>
+              <EquityChart equity={curve.equity} times={curve.times} />
+              <div className="overflow-x-auto">
+                <table className="w-full min-w-[720px] text-left text-sm">
+                  <thead className="text-[11px] uppercase tracking-wider text-[var(--triad-muted)]">
+                    <tr className="border-b border-[var(--triad-line)]">
+                      <th className="py-2 pr-3 font-medium">Name</th>
+                      <th className="py-2 pr-3 font-medium">Bought</th>
+                      <th className="py-2 pr-3 font-medium">Sold</th>
+                      <th className="py-2 pr-3 font-medium">Result</th>
+                      <th className="py-2 pr-3 font-medium">TSI</th>
+                      <th className="py-2 font-medium">Stoch</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    {recent.map((trade) => (
+                      <tr key={`${trade.symbol}-${trade.entryTime}`} className="border-b border-[var(--triad-line)]/70">
+                        <td className="py-2.5 pr-3">
+                          <div className="font-medium text-[var(--triad-ink)]">{trade.symbol}</div>
+                          <div className="text-xs text-[var(--triad-muted)]">{trade.name}</div>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-mono">${trade.entryPrice.toFixed(2)}</div>
+                          <div className="text-[11px] text-[var(--triad-muted)]">{formatExactEt(trade.entryTime)}</div>
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <div className="font-mono">
+                            {trade.exitPrice == null ? "Open" : `$${trade.exitPrice.toFixed(2)}`}
+                          </div>
+                          <div className="text-[11px] text-[var(--triad-muted)]">
+                            {trade.exitTime ? formatExactEt(trade.exitTime) : "Not at +5% yet"}
+                          </div>
+                        </td>
+                        <td className={`py-2.5 pr-3 font-mono ${ (trade.pnlPct ?? 0) >= 0 ? "text-[#0f766e]" : "text-[#c2410c]"}`}>
+                          {trade.pnlPct == null ? "—" : `${trade.pnlPct >= 0 ? "+" : ""}${trade.pnlPct.toFixed(1)}%`}
+                          <div className="text-[11px] text-[var(--triad-muted)]">{trade.confidence}/100</div>
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono">{trade.tsi.toFixed(1)}</td>
+                        <td className="py-2.5 font-mono">{trade.stoch.toFixed(1)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+    </section>
   );
 }
 

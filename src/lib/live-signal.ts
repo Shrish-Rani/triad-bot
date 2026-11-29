@@ -143,3 +143,117 @@ export function liveSetup(daily: Candle[]): LiveSetup {
     reason,
   };
 }
+
+export type ReplayTrade = {
+  entryTime: number;
+  entryPrice: number;
+  exitTime: number | null;
+  exitPrice: number | null;
+  pnlPct: number | null;
+  closed: boolean;
+  tsi: number;
+  stoch: number;
+  rsi: number | null;
+  confidence: number;
+};
+
+function scoreAt(
+  tsiNow: number,
+  stochNow: number,
+  rsiNow: number | null,
+  tsiPast: number[],
+  stochPast: number[],
+  rsiPast: number[],
+  tsiYearOk: boolean,
+  stochYearOk: boolean,
+): number {
+  const yearScore = tsiYearOk && stochYearOk ? 1 : (tsiYearOk ? 0.5 : 0) + (stochYearOk ? 0.5 : 0);
+  const rsiScore = rsiNow == null || rsiPast.length < 8 ? 0 : extremity(rsiNow, rsiPast);
+  return Math.max(
+    0,
+    Math.min(
+      100,
+      Math.round(
+        extremity(tsiNow, tsiPast) * 40 +
+          extremity(stochNow, stochPast) * 40 +
+          yearScore * 12 +
+          rsiScore * 8,
+      ),
+    ),
+  );
+}
+
+/** Past months where the live buy rule fired, using only data known that month. */
+export function replaySignals(daily: Candle[]): ReplayTrade[] {
+  const months = monthlyCloses(daily);
+  if (months.length < 48) return [];
+  const closes = months.map((bar) => bar.close);
+  const rsi = calcRsi(closes, 14);
+  const { tsi } = calcTsi(closes, 25, 13, 7);
+  const { k } = calcStochRsi(closes, 14, 14, 3, 3);
+  const trades: ReplayTrade[] = [];
+  let armed = true;
+
+  for (let i = 36; i < months.length; i++) {
+    const tsiNow = tsi[i];
+    const stochNow = k[i];
+    const rsiNow = rsi[i];
+    if (tsiNow != null && tsiNow > 0) armed = true;
+    if (tsiNow == null || stochNow == null) continue;
+    const tsiPast = finite(tsi.slice(0, i + 1));
+    const stochPast = finite(k.slice(0, i + 1));
+    const rsiPast = finite(rsi.slice(0, i + 1));
+    const tsiYear = finite(tsi.slice(Math.max(0, i - 11), i + 1));
+    const stochYear = finite(k.slice(Math.max(0, i - 11), i + 1));
+    if (tsiYear.length < 8 || stochYear.length < 8) continue;
+    const washed = tsiNow <= 0 && stochNow <= 8;
+    const lined =
+      washed &&
+      atAbsoluteLow(tsiNow, tsiPast) &&
+      atAbsoluteLow(stochNow, stochPast) &&
+      atAbsoluteLow(tsiNow, tsiYear) &&
+      atAbsoluteLow(stochNow, stochYear);
+    if (!lined || !armed) continue;
+    const confidence = scoreAt(
+      tsiNow,
+      stochNow,
+      rsiNow,
+      tsiPast,
+      stochPast,
+      rsiPast,
+      true,
+      true,
+    );
+    if (confidence < 85) continue;
+    armed = false;
+
+    const entryPrice = months[i].close;
+    const entryTime = months[i].time;
+    const target = entryPrice * 1.05;
+    let exitTime: number | null = null;
+    let exitPrice: number | null = null;
+    for (const day of daily) {
+      if (day.time <= entryTime) continue;
+      if (day.high >= target) {
+        exitPrice = target;
+        exitTime = day.time;
+        break;
+      }
+    }
+    const last = daily[daily.length - 1];
+    const closed = exitPrice != null;
+    trades.push({
+      entryTime,
+      entryPrice,
+      exitTime,
+      exitPrice,
+      pnlPct: closed ? 5 : last ? (last.close / entryPrice - 1) * 100 : null,
+      closed,
+      tsi: tsiNow,
+      stoch: stochNow,
+      rsi: rsiNow,
+      confidence,
+    });
+  }
+  return trades.slice(-4);
+}

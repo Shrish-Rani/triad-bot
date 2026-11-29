@@ -1,6 +1,6 @@
 import { analyzeBook, refineTradesWithHourly, type BookParams, type BookResult } from "./book";
 import { readNews, type NewsRead } from "./headlines";
-import { liveSetup } from "./live-signal";
+import { liveSetup, replaySignals, type ReplayTrade } from "./live-signal";
 import { fetchFreshNews } from "./newsfeed";
 import { isOpen, reconcilePaper } from "./paper";
 import { findCompany, loadSp500, type Company } from "./sp500";
@@ -34,6 +34,7 @@ export type Leaderboard = {
   universe: number;
   profitPct: number;
   stopPct: number | null;
+  replays: (ReplayTrade & { symbol: string; name: string })[];
 };
 
 type MarketSnap = {
@@ -122,6 +123,7 @@ export async function scanSymbols(symbols: string[]): Promise<Leaderboard> {
     snap: await loadMarket(company),
   }));
   const rows: LeaderRow[] = [];
+  const replays: Leaderboard["replays"] = [];
   let failed = 0;
   for (const item of loaded) {
     if (!item.snap) {
@@ -148,6 +150,9 @@ export async function scanSymbols(symbols: string[]): Promise<Leaderboard> {
       continue;
     }
     rows.push(await quoteRow(item.company, item.snap));
+    for (const trade of replaySignals(item.snap.daily)) {
+      replays.push({ ...trade, symbol: item.company.symbol, name: item.company.name });
+    }
   }
   rows.sort((a, b) => b.confidence - a.confidence || a.symbol.localeCompare(b.symbol));
   return {
@@ -157,6 +162,7 @@ export async function scanSymbols(symbols: string[]): Promise<Leaderboard> {
     universe: universe.length,
     profitPct: BOOK_POLICY.profitPct,
     stopPct: null,
+    replays,
   };
 }
 
