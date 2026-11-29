@@ -144,6 +144,7 @@ export function TradingDashboard() {
   const [book, setBook] = useState<BookView | null>(null);
   const [replays, setReplays] = useState<Replay[]>([]);
   const [showReplay, setShowReplay] = useState(true);
+  const [universe, setUniverse] = useState<"all" | "sp500" | "qqq">("all");
   const runId = useRef(0);
 
   const loadBoard = useCallback(async () => {
@@ -252,6 +253,7 @@ export function TradingDashboard() {
   const visible = useMemo(() => {
     const q = query.trim().toLowerCase();
     return rows.filter((row, index) => {
+      if (!matchesUniverse(row.symbol, universe)) return false;
       if (filter === "buy" && row.action !== "buy") return false;
       if (filter === "avoid" && row.action !== "avoid") return false;
       if (filter === "open" && row.openPnlPct == null) return false;
@@ -263,7 +265,7 @@ export function TradingDashboard() {
         String(index + 1) === q
       );
     });
-  }, [rows, query, filter]);
+  }, [rows, query, filter, universe]);
 
   const buys = rows.filter((r) => r.action === "buy").length;
   const avoids = rows.filter((r) => r.action === "avoid").length;
@@ -325,7 +327,7 @@ export function TradingDashboard() {
                 TRIAD
               </p>
               <p className="mt-2 max-w-2xl text-base text-[var(--triad-muted)] sm:text-lg">
-                Paper money at real last-trade prices. A buy happens only when monthly True Strength Index and Stoch RSI are both at their absolute lows on the month and the year, and the confidence score clears 85. At most 10 positions. Sells at +5%.
+                Paper money at real last-trade prices. A buy happens only when monthly True Strength Index and Stoch RSI are both near their lows on the full history and on the last year, and the confidence score clears 70. At most 10 positions. Sells at +5%.
               </p>
             </div>
             <Button
@@ -343,6 +345,28 @@ export function TradingDashboard() {
       </header>
 
       <main className="relative mx-auto w-full max-w-6xl space-y-6 px-4 pb-16 sm:px-6">
+        <div className="flex flex-wrap gap-2">
+          {(
+            [
+              ["all", "All"],
+              ["sp500", "S&P 500"],
+              ["qqq", "Invesco QQQ"],
+            ] as const
+          ).map(([id, label]) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => setUniverse(id)}
+              className={`rounded-full px-4 py-2 text-sm font-medium ${
+                universe === id
+                  ? "bg-[var(--triad-ink)] text-white"
+                  : "border border-[var(--triad-line)] bg-white/80 text-[var(--triad-muted)]"
+              }`}
+            >
+              {label}
+            </button>
+          ))}
+        </div>
         <section className="rounded-2xl border border-[var(--triad-line)] bg-white/75 p-4 sm:p-5">
           <p className="text-sm text-[var(--triad-ink)]">
             The server sells at +5% from the fill. There is no stop-loss, and the page cannot change either rule.
@@ -362,9 +386,13 @@ export function TradingDashboard() {
           </div>
         )}
 
-        <PositionsBook book={book} quotes={board?.rows ?? []} />
+        <PositionsBook
+          book={book}
+          quotes={board?.rows ?? []}
+          include={(symbol) => matchesUniverse(symbol, universe)}
+        />
         <ReplayPanel
-          replays={replays}
+          replays={replays.filter((trade) => matchesUniverse(trade.symbol, universe))}
           open={showReplay}
           onToggle={() => setShowReplay((value) => !value)}
           loading={loading}
@@ -623,7 +651,7 @@ export function TradingDashboard() {
                   <strong className="text-[var(--triad-ink)]">True Strength Index</strong> is William Blau&apos;s double-smoothed momentum, not a trend-strength score. Weekly TSI uses 25 and 13, with a 7-period signal. RSI and Stoch RSI are the standard 14-period studies.
                 </p>
                 <p>
-                  A live buy uses $1,000 at the exchange last trade. Monthly True Strength Index and Stoch RSI both have to be at their absolute lows for that stock on the full monthly history and on the last year, with True Strength Index at or below zero and Stoch RSI at or below 8. Confidence must be at least 85. A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open.
+                  A live buy uses $1,000 at the exchange last trade. Monthly True Strength Index and Stoch RSI both have to be near their lows on the full monthly history and on the last year, with True Strength Index at or below zero and Stoch RSI at or below 25. Confidence must be at least 70. A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open.
                 </p>
                 <p>
                   The position is sold at the live price once it is up 5% from the fill, or immediately if a fresh damaging headline appears. Entry and exit times are that quote&apos;s timestamp, never a date after the trade. Paper only — not a brokerage order and not financial advice.
@@ -806,30 +834,39 @@ function ReplayPanel({
   );
 }
 
+function matchesUniverse(symbol: string, universe: "all" | "sp500" | "qqq") {
+  if (universe === "qqq") return symbol === "QQQ";
+  if (universe === "sp500") return symbol !== "QQQ" && symbol !== "^IXIC";
+  return true;
+}
+
 function PositionsBook({
   book,
   quotes,
+  include,
 }: {
   book: BookView | null;
   quotes: LeaderRow[];
+  include: (symbol: string) => boolean;
 }) {
   const orders = book?.orders ?? [];
-  const open = orders.filter((order) => order.status === "open");
-  const closed = orders.filter((order) => order.status === "closed");
+  const openAll = orders.filter((order) => order.status === "open");
+  const open = openAll.filter((order) => include(order.symbol));
+  const closed = orders.filter((order) => order.status === "closed" && include(order.symbol));
   const snaps = book?.snapshots ?? [];
-  const openMarket = open.reduce((sum, order) => {
+  const openMarket = openAll.reduce((sum, order) => {
     const quote = quotes.find((row) => row.symbol === order.symbol)?.price;
     const price = quote ?? order.lastPrice ?? order.entryPrice;
     return sum + order.shares * price;
   }, 0);
   const cash = book?.cash ?? 10000;
   const equityNow = book ? cash + openMarket : 10000;
-  const unrealized = open.reduce((sum, order) => {
+  const unrealized = openAll.reduce((sum, order) => {
     const quote = quotes.find((row) => row.symbol === order.symbol)?.price;
     const price = quote ?? order.lastPrice ?? order.entryPrice;
     return sum + (price - order.entryPrice) * order.shares;
   }, 0);
-  const liveAt = open.reduce<number | null>((latest, order) => {
+  const liveAt = openAll.reduce<number | null>((latest, order) => {
     const quoteTime = quotes.find((row) => row.symbol === order.symbol)?.priceTime;
     const stamp = quoteTime ?? order.lastPriceTime ?? order.entryTime;
     if (latest == null || stamp > latest) return stamp;
@@ -874,7 +911,7 @@ function PositionsBook({
         Positions
       </h2>
       <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
-        A buy is $1,000 at the exchange last trade, and only when monthly True Strength Index and Stoch RSI are both at their absolute month and year lows with confidence of at least 85. Open positions are capped at 10.
+        A buy is $1,000 at the exchange last trade, and only when monthly True Strength Index and Stoch RSI are both near their month and year lows with confidence of at least 70. Open positions are capped at 10.
       </p>
       <Tabs defaultValue="open" className="mt-4">
         <TabsList className="bg-[var(--triad-wash)]">
@@ -919,7 +956,7 @@ function PositionsBook({
             </p>
           ) : (
             <ul className="space-y-2">
-              {book?.alerts.map((alert) => (
+              {book?.alerts.filter((alert) => !alert.symbol || include(alert.symbol)).map((alert) => (
                 <li key={alert.id} className="rounded-lg bg-[var(--triad-wash)] px-3 py-2 text-sm">
                   <div className="text-[11px] uppercase tracking-wider text-[var(--triad-muted)]">
                     {alert.kind} · {formatExactEt(alert.at)}

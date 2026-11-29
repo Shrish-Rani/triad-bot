@@ -52,12 +52,12 @@ function extremity(current: number, values: number[]): number {
  * Absolute low: the latest print is the minimum of the window,
  * allowing only a sliver of the historical range above that minimum.
  */
-function atAbsoluteLow(current: number | null, window: number[]): boolean {
+function nearLow(current: number | null, window: number[], fraction: number): boolean {
   if (current == null || window.length < 8) return false;
   const low = Math.min(...window);
   const high = Math.max(...window);
   const span = high - low;
-  const slack = Math.max(span * 0.015, 0.25);
+  const slack = Math.max(span * fraction, 0.75);
   return current <= low + slack;
 }
 
@@ -93,12 +93,12 @@ export function liveSetup(daily: Candle[]): LiveSetup {
   const stochYear = finite(k.slice(-12));
   const rsiYear = finite(rsi.slice(-12));
 
-  const tsiMonthOk = atAbsoluteLow(tsiNow, tsiAll);
-  const stochMonthOk = atAbsoluteLow(stochNow, stochAll);
-  const tsiYearOk = atAbsoluteLow(tsiNow, tsiYear);
-  const stochYearOk = atAbsoluteLow(stochNow, stochYear);
+  const tsiMonthOk = nearLow(tsiNow, tsiAll, 0.2);
+  const stochMonthOk = nearLow(stochNow, stochAll, 0.2);
+  const tsiYearOk = nearLow(tsiNow, tsiYear, 0.15);
+  const stochYearOk = nearLow(stochNow, stochYear, 0.15);
   const washed =
-    tsiNow != null && tsiNow <= 0 && stochNow != null && stochNow <= 8;
+    tsiNow != null && tsiNow <= 0 && stochNow != null && stochNow <= 25;
   const linedUp =
     washed && tsiMonthOk && stochMonthOk && tsiYearOk && stochYearOk;
 
@@ -131,7 +131,7 @@ export function liveSetup(daily: Candle[]): LiveSetup {
     : `Confidence ${confidence}. No buy — True Strength Index and Stoch RSI are not both sitting on their month and year lows. ${parts.join(" ")}`;
 
   return {
-    buy: linedUp && confidence >= 85,
+    buy: linedUp && confidence >= 70,
     confidence,
     rsi: rsiNow,
     tsi: tsiNow,
@@ -198,7 +198,6 @@ export function replaySignals(daily: Candle[]): ReplayTrade[] {
     const tsiNow = tsi[i];
     const stochNow = k[i];
     const rsiNow = rsi[i];
-    if (tsiNow != null && tsiNow > 0) armed = true;
     if (tsiNow == null || stochNow == null) continue;
     const tsiPast = finite(tsi.slice(0, i + 1));
     const stochPast = finite(k.slice(0, i + 1));
@@ -206,14 +205,18 @@ export function replaySignals(daily: Candle[]): ReplayTrade[] {
     const tsiYear = finite(tsi.slice(Math.max(0, i - 11), i + 1));
     const stochYear = finite(k.slice(Math.max(0, i - 11), i + 1));
     if (tsiYear.length < 8 || stochYear.length < 8) continue;
-    const washed = tsiNow <= 0 && stochNow <= 8;
+    const washed = tsiNow <= 0 && stochNow <= 25;
     const lined =
       washed &&
-      atAbsoluteLow(tsiNow, tsiPast) &&
-      atAbsoluteLow(stochNow, stochPast) &&
-      atAbsoluteLow(tsiNow, tsiYear) &&
-      atAbsoluteLow(stochNow, stochYear);
-    if (!lined || !armed) continue;
+      nearLow(tsiNow, tsiPast, 0.2) &&
+      nearLow(stochNow, stochPast, 0.2) &&
+      nearLow(tsiNow, tsiYear, 0.15) &&
+      nearLow(stochNow, stochYear, 0.15);
+    if (!lined) {
+      armed = true;
+      continue;
+    }
+    if (!armed) continue;
     const confidence = scoreAt(
       tsiNow,
       stochNow,
@@ -224,7 +227,7 @@ export function replaySignals(daily: Candle[]): ReplayTrade[] {
       true,
       true,
     );
-    if (confidence < 85) continue;
+    if (confidence < 70) continue;
     armed = false;
 
     const entryPrice = months[i].close;
@@ -255,5 +258,5 @@ export function replaySignals(daily: Candle[]): ReplayTrade[] {
       confidence,
     });
   }
-  return trades.slice(-4);
+  return trades.slice(-8);
 }

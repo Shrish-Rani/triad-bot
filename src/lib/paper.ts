@@ -207,7 +207,7 @@ async function reconcileLocked(input: {
     return { state: "avoid", order: null };
   }
 
-  if (!input.setup.buy || input.setup.confidence < 85) return { state: "flat", order: null };
+  if (!input.setup.buy || input.setup.confidence < 70) return { state: "flat", order: null };
 
   const openCount = Number(
     (await sql<{ n: number }>("select count(*)::int as n from paper_orders where status = 'open'"))[0]?.n ?? 0,
