@@ -34,14 +34,16 @@ function loss(value: number | null): string {
 }
 
 export function ResearchPanel() {
+  const [open, setOpen] = useState(false);
   const [report, setReport] = useState<StudyReport | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(true);
+  const [loading, setLoading] = useState(false);
 
   useEffect(() => {
+    if (!open || report) return;
     let cancelled = false;
+    setLoading(true);
     async function load() {
-      setLoading(true);
       try {
         const res = await fetch("/api/research");
         const body = (await res.json()) as StudyReport & { error?: string };
@@ -60,7 +62,7 @@ export function ResearchPanel() {
     return () => {
       cancelled = true;
     };
-  }, []);
+  }, [open, report]);
 
   const chart =
     report?.rows[0]?.curve.map((point, index) => {
@@ -71,27 +73,38 @@ export function ResearchPanel() {
 
   return (
     <section id="study" className="rounded-2xl border border-[var(--triad-line)] bg-white/85 p-4 sm:p-5">
-      <h2 className="font-[family-name:var(--font-display)] text-2xl text-[var(--triad-ink)]">
-        Ten-year study
-      </h2>
-      <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
-        The same monthly rules, run on ten years of daily prices for 24 large stocks. The first 36 months only warm up the indicators. Each path starts at $10,000, holds at most 10 names, and sells at +5%. The gray line is buying SPY on the first test date and holding it. Sharpe uses monthly returns and a cash rate of zero.
-      </p>
+      <div className="flex flex-wrap items-start justify-between gap-3">
+        <div>
+          <h2 className="font-[family-name:var(--font-display)] text-2xl text-[var(--triad-ink)]">
+            Ten-year study
+          </h2>
+          <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
+            Sharpe, drawdown, and compound growth for the live rule against buying and holding SPY.
+          </p>
+        </div>
+        <button
+          type="button"
+          onClick={() => setOpen((value) => !value)}
+          className="rounded-full bg-[var(--triad-ink)] px-3 py-1.5 text-xs text-white"
+        >
+          {open ? "Hide ten-year study" : "View ten-year study"}
+        </button>
+      </div>
 
-      {loading && (
+      {open && loading && (
         <div className="mt-4 flex items-center gap-2 text-sm text-[var(--triad-muted)]">
           <Loader2 className="size-4 animate-spin" />
           Pricing the basket. The result is cached, so the next visit is immediate.
         </div>
       )}
 
-      {error && !loading && (
+      {open && error && !loading && (
         <p className="mt-4 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-800">
           {error}
         </p>
       )}
 
-      {report && (
+      {open && report && (
         <div className="mt-4 space-y-4">
           <p className="text-xs text-[var(--triad-muted)]">
             Test window {formatDayEt(report.start)} to {formatDayEt(report.end)} ({report.years.toFixed(1)} years).{" "}
