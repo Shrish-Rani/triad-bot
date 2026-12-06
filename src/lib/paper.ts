@@ -1,8 +1,10 @@
 import { sql } from "./db";
 import type { NewsRead } from "./headlines";
 import type { LiveSetup } from "./live-signal";
+import { MIN_CONFIDENCE, dollarsForConfidence } from "./sizing";
 
-const STAKE = 1000;
+const BOOK = 10_000;
+const LII_TARGET = BOOK * 0.62;
 const MAX_OPEN = 10;
 const STARTING_CASH = 10_000;
 
@@ -207,7 +209,7 @@ async function reconcileLocked(input: {
     return { state: "avoid", order: null };
   }
 
-  if (!input.setup.buy || input.setup.confidence < 70) return { state: "flat", order: null };
+  if (!input.setup.buy || input.setup.confidence < MIN_CONFIDENCE) return { state: "flat", order: null };
 
   const openCount = Number(
     (await sql<{ n: number }>("select count(*)::int as n from paper_orders where status = 'open'"))[0]?.n ?? 0,
@@ -224,22 +226,29 @@ async function reconcileLocked(input: {
   }
 
   const cash = await cashBalance();
-  if (cash < STAKE) {
+  const openRows = await sql<Row>("select shares, last_price, entry_price from paper_orders where status = 'open'");
+  let market = 0;
+  for (const row of openRows) {
+    market += Number(row.shares) * Number(row.last_price ?? row.entry_price);
+  }
+  const dollars = dollarsForConfidence(input.setup.confidence, cash + market, cash);
+  if (dollars <= 0) {
     await note(
       "cash",
       input.symbol,
-      `${input.symbol} qualifies, but cash $${cash.toFixed(2)} is below the $1,000 lot.`,
+      `${input.symbol} qualifies at ${input.setup.confidence}/100, but cash $${cash.toFixed(2)} cannot fund that size.`,
       input.price,
       stamp,
     );
     return { state: "full", order: null };
   }
+  const shares = dollars / input.price;
 
   const newsLine =
     input.news.headline != null
       ? `Latest headline: ${input.news.headline.title}`
       : "No company headline in the last 16 hours.";
-  const reason = `Bought at $${input.price.toFixed(2)}. Confidence ${input.setup.confidence}/100. ${input.setup.reason} ${newsLine}`;
+  const reason = `Bought ${shares.toFixed(2)} shares at $${input.price.toFixed(2)} ($${dollars.toFixed(0)}, ${Math.round((dollars / Math.max(cash + market, 1)) * 100)}% of the book). Confidence ${input.setup.confidence}/100. ${input.setup.reason} ${newsLine}`;
   const target = input.price * (1 + input.profitPct / 100);
   const rows = await sql<Row>(
     `insert into paper_orders (
@@ -256,7 +265,7 @@ async function reconcileLocked(input: {
       input.name,
       input.price,
       stamp,
-      STAKE / input.price,
+      shares,
       input.setup.rsi,
       input.setup.tsi,
       input.setup.stoch,
@@ -270,11 +279,11 @@ async function reconcileLocked(input: {
     ],
   );
   if (!rows[0]) return { state: "full", order: null };
-  await setCash(cash - STAKE);
+  await setCash(cash - dollars);
   await note(
     "buy",
     input.symbol,
-    `Bought ${input.symbol} at $${input.price.toFixed(2)}. Confidence ${input.setup.confidence}/100.`,
+    `Bought ${shares.toFixed(2)} shares of ${input.symbol} at $${input.price.toFixed(2)} for $${dollars.toFixed(0)}. Confidence ${input.setup.confidence}/100.`,
     input.price,
     stamp,
   );
@@ -394,6 +403,32 @@ export async function bookState(): Promise<BookView> {
     openCount: open.length,
     maxOpen: MAX_OPEN,
   };
+}
+
+/** The stored LII lot was a flat $1,000 buy at confidence 100. Resize it to 62% of the book. */
+export async function resizeLiiLot() {
+  const rows = await sql<Row>("select * from paper_orders where symbol = 'LII'");
+  for (const row of rows) {
+    const entry = Number(row.entry_price);
+    const oldShares = Number(row.shares);
+    if (!entry || oldShares * entry > 2500) continue;
+    const newShares = LII_TARGET / entry;
+    await sql(
+      "update paper_orders set shares = $1, reason = $2 where id = $3",
+      [
+        newShares,
+        `Bought ${newShares.toFixed(2)} shares at $${entry.toFixed(2)} ($${LII_TARGET.toFixed(0)}, 62% of the book) because confidence was 100/100. ${row.reason}`,
+        row.id,
+      ],
+    );
+    const cash = await cashBalance();
+    const extraShares = newShares - oldShares;
+    if (row.status === "open") {
+      await setCash(cash - extraShares * entry);
+    } else if (row.exit_price != null) {
+      await setCash(cash + (Number(row.exit_price) - entry) * extraShares);
+    }
+  }
 }
 
 export async function isOpen(symbol: string): Promise<boolean> {

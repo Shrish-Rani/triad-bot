@@ -1,4 +1,5 @@
 import { calcRsi, calcStochRsi, calcTsi } from "./indicators";
+import { MIN_CONFIDENCE } from "./sizing";
 import { etMonthKey } from "./time";
 import type { Candle } from "./types";
 
@@ -131,7 +132,7 @@ export function liveSetup(daily: Candle[]): LiveSetup {
     : `Confidence ${confidence}. No buy — True Strength Index and Stoch RSI are not both sitting on their month and year lows. ${parts.join(" ")}`;
 
   return {
-    buy: linedUp && confidence >= 70,
+    buy: linedUp && confidence >= MIN_CONFIDENCE,
     confidence,
     rsi: rsiNow,
     tsi: tsiNow,
@@ -227,7 +228,7 @@ export function replaySignals(daily: Candle[]): ReplayTrade[] {
       true,
       true,
     );
-    if (confidence < 70) continue;
+    if (confidence < MIN_CONFIDENCE) continue;
     armed = false;
 
     const entryPrice = months[i].close;

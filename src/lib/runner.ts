@@ -1,6 +1,6 @@
 import { executeSymbols } from "./scan";
 import { loadSp500 } from "./sp500";
-import { markOpen, saveSnapshot } from "./paper";
+import { markOpen, resizeLiiLot, saveSnapshot } from "./paper";
 import { sql } from "./db";
 import { fetchChart } from "./yahoo";
 
@@ -23,6 +23,7 @@ export async function runDesk() {
   if (running) return;
   running = true;
   try {
+    await resizeLiiLot();
     await markOpens();
     const symbols = loadSp500().map((company) => company.symbol);
     for (let i = 0; i < symbols.length; i += 20) {

@@ -5,6 +5,7 @@ import { Loader2, RefreshCw } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { dollarsForConfidence } from "@/lib/sizing";
 import { formatExactEt, formatDayEt } from "@/lib/time";
 import { EquityChart } from "./equity-chart";
 import { IndicatorCharts } from "./indicator-charts";
@@ -327,7 +328,7 @@ export function TradingDashboard() {
                 TRIAD
               </p>
               <p className="mt-2 max-w-2xl text-base text-[var(--triad-muted)] sm:text-lg">
-                Paper money at real last-trade prices. A buy happens only when monthly True Strength Index and Stoch RSI are both near their lows on the full history and on the last year, and the confidence score clears 70. At most 10 positions. Sells at +5%.
+                Paper money at real last-trade prices. A buy happens only when monthly True Strength Index and Stoch RSI are both near their lows on the full history and on the last year, and the confidence score clears 78. Size scales with that score, up to 62% of the book at 100. At most 10 positions. Sells at +5%.
               </p>
             </div>
             <Button
@@ -651,7 +652,7 @@ export function TradingDashboard() {
                   <strong className="text-[var(--triad-ink)]">True Strength Index</strong> is William Blau&apos;s double-smoothed momentum, not a trend-strength score. Weekly TSI uses 25 and 13, with a 7-period signal. RSI and Stoch RSI are the standard 14-period studies.
                 </p>
                 <p>
-                  A live buy uses $1,000 at the exchange last trade. Monthly True Strength Index and Stoch RSI both have to be near their lows on the full monthly history and on the last year, with True Strength Index at or below zero and Stoch RSI at or below 25. Confidence must be at least 70. A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open.
+                  A live buy uses $1,000 at the exchange last trade. Monthly True Strength Index and Stoch RSI both have to be near their lows on the full monthly history and on the last year, with True Strength Index at or below zero and Stoch RSI at or below 25. Confidence must be at least 78. A 78 buys about 12% of the book. A 100 buys 62%. A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open.
                 </p>
                 <p>
                   The position is sold at the live price once it is up 5% from the fill, or immediately if a fresh damaging headline appears. Entry and exit times are that quote&apos;s timestamp, never a date after the trade. Paper only — not a brokerage order and not financial advice.
@@ -717,20 +718,25 @@ function replayCurve(trades: Replay[]): { equity: number[]; times: number[] } {
   }
   events.sort((a, b) => a.time - b.time || (a.kind === "out" ? -1 : 1));
   let cash = 10000;
-  const open = new Set<string>();
+  const open = new Map<string, number>();
   const equity = [10000];
   const times = [events[0]?.time ?? trades[0]?.entryTime ?? 0];
+  const invested = () => [...open.values()].reduce((sum, stake) => sum + stake, 0);
   for (const event of events) {
     const key = `${event.trade.symbol}-${event.trade.entryTime}`;
     if (event.kind === "in") {
-      if (open.has(key) || open.size >= 10 || cash < 1000) continue;
-      cash -= 1000;
-      open.add(key);
-    } else if (open.has(key)) {
-      cash += 1000 * (1 + (event.trade.pnlPct ?? 0) / 100);
+      if (open.has(key) || open.size >= 10) continue;
+      const spend = dollarsForConfidence(event.trade.confidence, cash + invested(), cash);
+      if (spend <= 0) continue;
+      cash -= spend;
+      open.set(key, spend);
+    } else {
+      const stake = open.get(key);
+      if (stake == null) continue;
+      cash += stake * (1 + (event.trade.pnlPct ?? 0) / 100);
       open.delete(key);
     }
-    equity.push(cash + open.size * 1000);
+    equity.push(cash + invested());
     times.push(event.time);
   }
   return { equity, times };
@@ -911,7 +917,7 @@ function PositionsBook({
         Positions
       </h2>
       <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
-        A buy is $1,000 at the exchange last trade, and only when monthly True Strength Index and Stoch RSI are both near their month and year lows with confidence of at least 70. Open positions are capped at 10.
+        A buy is $1,000 at the exchange last trade, and only when monthly True Strength Index and Stoch RSI are both near their month and year lows with confidence of at least 78. Higher scores buy a larger share of the book. Open positions are capped at 10.
       </p>
       <Tabs defaultValue="open" className="mt-4">
         <TabsList className="bg-[var(--triad-wash)]">
@@ -988,6 +994,9 @@ function OpenCard({ order, quote }: { order: PaperOrder; quote?: LeaderRow }) {
             Bought at ${order.entryPrice.toFixed(2)}
           </div>
           <div className="text-xs text-[var(--triad-muted)]">{formatExactEt(order.entryTime)}</div>
+          <div className="mt-1 font-mono text-xs text-[var(--triad-muted)]">
+            {order.shares.toFixed(2)} shares · ${(order.shares * order.entryPrice).toFixed(0)} of the book
+          </div>
         </div>
         <div className="text-right">
           <div className="text-xs uppercase tracking-[0.14em] text-[var(--triad-muted)]">Now</div>
@@ -1040,6 +1049,9 @@ function ClosedCard({ order }: { order: PaperOrder }) {
             ${order.entryPrice.toFixed(2)}
           </div>
           <div className="text-xs text-[var(--triad-muted)]">{formatExactEt(order.entryTime)}</div>
+          <div className="mt-1 font-mono text-xs text-[var(--triad-muted)]">
+            {order.shares.toFixed(2)} shares · ${(order.shares * order.entryPrice).toFixed(0)}
+          </div>
         </div>
         <div>
           <div className="text-xs text-[var(--triad-muted)]">Sold</div>
