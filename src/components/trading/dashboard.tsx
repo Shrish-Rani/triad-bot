@@ -564,8 +564,8 @@ export function TradingDashboard() {
               <div className="mt-3 flex flex-wrap items-center gap-2">
                 <ActionBadge action={detail.action} />
                 <Badge variant="outline" className="border-[var(--triad-line)]">
-                  Book {detail.totalReturnPct >= 0 ? "+" : ""}
-                  {detail.totalReturnPct.toFixed(1)}% on $1,000
+                  Study {detail.totalReturnPct >= 0 ? "+" : ""}
+                  {detail.totalReturnPct.toFixed(1)}%
                 </Badge>
               </div>
               <ul className="mt-3 space-y-1 text-sm text-[var(--triad-muted)]">
@@ -652,7 +652,7 @@ export function TradingDashboard() {
                   <strong className="text-[var(--triad-ink)]">True Strength Index</strong> is William Blau&apos;s double-smoothed momentum, not a trend-strength score. Weekly TSI uses 25 and 13, with a 7-period signal. RSI and Stoch RSI are the standard 14-period studies.
                 </p>
                 <p>
-                  A live buy uses $1,000 at the exchange last trade. Monthly True Strength Index and Stoch RSI both have to be near their lows on the full monthly history and on the last year, with True Strength Index at or below zero and Stoch RSI at or below 25. Confidence must be at least 78. A 78 buys about 12% of the book. A 100 buys 62%. A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open.
+                  A live buy fills at the exchange last trade. Monthly True Strength Index and Stoch RSI both have to be near their lows on the full monthly history and on the last year, with True Strength Index at or below zero and Stoch RSI at or below 25. Confidence must be at least 78. A 78 buys about 12% of the book. A 100 buys 62%. A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open.
                 </p>
                 <p>
                   The position is sold at the live price once it is up 5% from the fill, or immediately if a fresh damaging headline appears. Entry and exit times are that quote&apos;s timestamp, never a date after the trade. Paper only — not a brokerage order and not financial advice.
@@ -765,7 +765,7 @@ function ReplayPanel({
             Historical replay
           </h2>
           <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
-            Past months when the same monthly True Strength Index and Stoch RSI rule fired. This is not the live account. Each taken signal is a $1,000 lot, sold at +5%, with at most 10 open at once.
+            Past months when the same monthly True Strength Index and Stoch RSI rule fired. This is not the live account. Each taken signal is sized like a live buy, about 12% of the book at 78 and 62% at 100, sold at +5%, with at most 10 open at once.
           </p>
         </div>
         <button
@@ -917,7 +917,7 @@ function PositionsBook({
         Positions
       </h2>
       <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
-        A buy is $1,000 at the exchange last trade, and only when monthly True Strength Index and Stoch RSI are both near their month and year lows with confidence of at least 78. Higher scores buy a larger share of the book. Open positions are capped at 10.
+        A buy fills at the exchange last trade only when monthly True Strength Index and Stoch RSI are both near their month and year lows with confidence of at least 78. A 78 uses about 12% of the book. A 100 uses 62%. Open positions are capped at 10.
       </p>
       <Tabs defaultValue="open" className="mt-4">
         <TabsList className="bg-[var(--triad-wash)]">
@@ -1065,7 +1065,7 @@ function ClosedCard({ order }: { order: PaperOrder }) {
       </div>
       <p className={`mt-3 font-mono text-sm ${pnl != null && pnl >= 0 ? "text-[#0f766e]" : "text-[#c2410c]"}`}>
         {pnl == null ? "" : `${pnl >= 0 ? "+" : ""}${pnl.toFixed(2)}%`}
-        {dollars == null ? "" : ` · ${dollars >= 0 ? "+" : ""}$${dollars.toFixed(2)} on the $1,000 lot`}
+        {dollars == null ? "" : ` · ${dollars >= 0 ? "+" : ""}$${dollars.toFixed(2)} on this lot`}
       </p>
       <p className="mt-2 text-sm text-[var(--triad-muted)]">{order.reason}</p>
       <p className="mt-2 font-mono text-xs text-[var(--triad-muted)]">

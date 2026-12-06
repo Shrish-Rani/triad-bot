@@ -412,16 +412,22 @@ export async function resizeLiiLot() {
     const entry = Number(row.entry_price);
     const oldShares = Number(row.shares);
     if (!entry || oldShares * entry > 2500) continue;
-    const newShares = LII_TARGET / entry;
+    const cash = await cashBalance();
+    let newShares = LII_TARGET / entry;
+    if (row.status === "open") {
+      const affordable = oldShares + Math.max(0, cash) / entry;
+      newShares = Math.min(newShares, affordable);
+    }
+    if (newShares <= oldShares) continue;
+    const notional = newShares * entry;
     await sql(
       "update paper_orders set shares = $1, reason = $2 where id = $3",
       [
         newShares,
-        `Bought ${newShares.toFixed(2)} shares at $${entry.toFixed(2)} ($${LII_TARGET.toFixed(0)}, 62% of the book) because confidence was 100/100. ${row.reason}`,
+        `Bought ${newShares.toFixed(2)} shares at $${entry.toFixed(2)} ($${notional.toFixed(0)}, ${Math.round((notional / BOOK) * 100)}% of the book) because confidence was 100/100. ${row.reason}`,
         row.id,
       ],
     );
-    const cash = await cashBalance();
     const extraShares = newShares - oldShares;
     if (row.status === "open") {
       await setCash(cash - extraShares * entry);
