@@ -8,6 +8,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dollarsForConfidence } from "@/lib/sizing";
 import { formatExactEt, formatDayEt } from "@/lib/time";
 import { EquityChart } from "./equity-chart";
+import { ResearchPanel } from "./research-panel";
 import { IndicatorCharts } from "./indicator-charts";
 import { PriceChart } from "./price-chart";
 import type { Candle, TradeSignal } from "@/lib/types";
@@ -328,7 +329,10 @@ export function TradingDashboard() {
                 TRIAD
               </p>
               <p className="mt-2 max-w-2xl text-base text-[var(--triad-muted)] sm:text-lg">
-                Paper money at real last-trade prices. A buy happens only when monthly True Strength Index and Stoch RSI are both near their lows on the full history and on the last year, and the confidence score clears 78. Size scales with that score, up to 62% of the book at 100. At most 10 positions. Sells at +5%.
+                Paper money at real last-trade prices. A buy happens only when monthly True Strength Index and Stoch RSI are both near their lows on the full history and on the last year, and the confidence score clears 78. Size scales with that score, up to 62% of the book at 100. At most 10 positions. Sells at +5%.{" "}
+                <a href="#study" className="text-[var(--triad-ink)] underline decoration-[var(--triad-line)] underline-offset-4">
+                  Ten-year study
+                </a>
               </p>
             </div>
             <Button
@@ -392,6 +396,7 @@ export function TradingDashboard() {
           quotes={board?.rows ?? []}
           include={(symbol) => matchesUniverse(symbol, universe)}
         />
+        <ResearchPanel />
         <ReplayPanel
           replays={replays.filter((trade) => matchesUniverse(trade.symbol, universe))}
           open={showReplay}

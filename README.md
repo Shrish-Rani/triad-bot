@@ -23,4 +23,15 @@ Open [http://localhost:3847](http://localhost:3847). The first pass reads 10 yea
 
 The leaderboard ranks names by the same monthly rule. The live book sizes each fill from confidence.
 
+## Ten-year study
+
+The study prices SPY and 24 large stocks over ten years of daily history. The first 36 months only warm up the indicators. It then runs four entry rules on one shared book ($10,000, at most 10 positions, sell at +5%):
+
+- TRIAD, the live rule
+- TRIAD only when the monthly close is above its 10-month average
+- TRIAD only when the monthly close is at or below the lower Bollinger band (20-month average minus two standard deviations)
+- Monthly RSI at or below 30, with a flat 12% stake
+
+It reports compound growth, the Sharpe ratio of monthly equity returns with a cash rate of zero, maximum drawdown, and the share of entries that reached the +5% sale. Buy-and-hold SPY is the benchmark on the same dates. The page states which rule had the highest Sharpe and why the filter helped or did not. Those settings were chosen before the run. The result describes that window only.
+
 Educational simulation only. Not financial advice.
