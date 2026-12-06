@@ -227,7 +227,7 @@ export function TradingDashboard() {
           if (body) setBook(body);
         })
         .catch(() => undefined);
-    }, 15_000);
+    }, 5_000);
     return () => clearInterval(timer);
   }, []);
 
@@ -866,20 +866,23 @@ function PositionsBook({
   const closed = orders.filter((order) => order.status === "closed" && include(order.symbol));
   const snaps = book?.snapshots ?? [];
   const openMarket = openAll.reduce((sum, order) => {
-    const quote = quotes.find((row) => row.symbol === order.symbol)?.price;
-    const price = quote ?? order.lastPrice ?? order.entryPrice;
+    const quote = quotes.find((row) => row.symbol === order.symbol);
+    const quoteFresh = quote?.price != null && (quote.priceTime ?? 0) >= (order.lastPriceTime ?? 0);
+    const price = quoteFresh ? quote!.price! : (order.lastPrice ?? order.entryPrice);
     return sum + order.shares * price;
   }, 0);
   const cash = book?.cash ?? 10000;
   const equityNow = book ? cash + openMarket : 10000;
   const unrealized = openAll.reduce((sum, order) => {
-    const quote = quotes.find((row) => row.symbol === order.symbol)?.price;
-    const price = quote ?? order.lastPrice ?? order.entryPrice;
+    const quote = quotes.find((row) => row.symbol === order.symbol);
+    const quoteFresh = quote?.price != null && (quote.priceTime ?? 0) >= (order.lastPriceTime ?? 0);
+    const price = quoteFresh ? quote!.price! : (order.lastPrice ?? order.entryPrice);
     return sum + (price - order.entryPrice) * order.shares;
   }, 0);
   const liveAt = openAll.reduce<number | null>((latest, order) => {
-    const quoteTime = quotes.find((row) => row.symbol === order.symbol)?.priceTime;
-    const stamp = quoteTime ?? order.lastPriceTime ?? order.entryTime;
+    const quote = quotes.find((row) => row.symbol === order.symbol);
+    const quoteFresh = quote?.priceTime != null && quote.priceTime >= (order.lastPriceTime ?? 0);
+    const stamp = quoteFresh ? quote!.priceTime! : (order.lastPriceTime ?? order.entryTime);
     if (latest == null || stamp > latest) return stamp;
     return latest;
   }, null);
@@ -903,6 +906,10 @@ function PositionsBook({
             </div>
             <p className="text-xs text-[var(--triad-muted)]">
               Cash ${cash.toLocaleString(undefined, { maximumFractionDigits: 2 })} · open positions ${openMarket.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · unrealized {unrealized >= 0 ? "+" : ""}${unrealized.toFixed(2)} · {book?.openCount ?? 0}/{book?.maxOpen ?? 10} slots
+              {liveAt != null ? ` · last trade ${formatExactEt(liveAt)}` : ""}
+            </p>
+            <p className="mt-1 text-xs text-[var(--triad-muted)]">
+              This is the public book. It rechecks open prices about every 15 seconds and follows the exchange last trade.
             </p>
           </div>
         </div>
@@ -913,7 +920,7 @@ function PositionsBook({
           />
         ) : (
           <p className="py-8 text-sm text-[var(--triad-muted)]">
-            The equity line appears when the first buy fills. It then follows the live price while the position is still open.
+            The line starts at the first fill, then follows the last trade while the position is open.
           </p>
         )}
       </div>

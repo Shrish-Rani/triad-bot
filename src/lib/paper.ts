@@ -304,9 +304,10 @@ export async function saveSnapshot(atIso?: string, force = false) {
     "select equity, at, open_count from portfolio_snapshots order by at desc limit 1",
   );
   if (!force && last[0]) {
-    const sameValue = Math.abs(Number(last[0].equity) - equity) < 0.01;
+    const delta = Math.abs(Number(last[0].equity) - equity);
     const sameCount = Number(last[0].open_count) === openRows.length;
-    if (sameValue && sameCount) return;
+    const age = Date.now() - new Date(last[0].at).getTime();
+    if (sameCount && (delta < 0.01 || (delta < 25 && age < 60_000))) return;
   }
   await sql(
     "insert into portfolio_snapshots (at, equity, cash, open_count) values ($1, $2, $3, $4)",
