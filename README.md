@@ -1,6 +1,6 @@
 # TRIAD
 
-Paper-trading desk for the S&P 500, Invesco QQQ, and the Nasdaq Composite. It buys with virtual cash when monthly True Strength Index and Stoch RSI are both near a low, sizes the stake from a confidence score, and sells at a 5% gain or on a damaging headline.
+Paper-trading desk for the S&P 500, Invesco QQQ, and the Nasdaq Composite. It buys with virtual cash when weekly True Strength Index and Stoch RSI are both near a one-year low, sizes the stake from a confidence score, and sells at a 5% gain or on a damaging headline.
 
 The live app is [triad-bot.apps.grok.bot](https://triad-bot.apps.grok.bot). Prices are real. Orders are not.
 
@@ -8,7 +8,7 @@ The live app is [triad-bot.apps.grok.bot](https://triad-bot.apps.grok.bot). Pric
 
 - Universe: every S&P 500 constituent, plus QQQ and the Nasdaq Composite (`^IXIC`).
 - Starting cash is $10,000. At most 10 positions stay open.
-- A buy requires monthly True Strength Index at or below 0 and Stoch RSI at or below 25, with both near their lows on the full monthly history and on the last 12 months. Confidence must be at least 78.
+- A buy requires weekly True Strength Index at or below 0 and Stoch RSI at or below 25, with both near their lows on the last 52 weeks and on the last 12 weeks. Confidence must be at least 78. The one-year window is the live rule. A low against the full history is a slower cycle and is not required.
 - The stake is about 12% of equity at a score of 78 and rises linearly to 62% at 100, limited by the cash on hand.
 - A position is sold at +5% from the fill, or immediately on a damaging headline from the last 16 hours. There is no stop.
 - Fill times are the exchange timestamp of the quote.
@@ -31,7 +31,7 @@ The study prices SPY and 24 large stocks on ten years of daily history. The firs
 
 | Rule | What must be true |
 | --- | --- |
-| TRIAD | The live rule above |
+| TRIAD | The older monthly rule: True Strength Index and Stoch RSI near their full-history and 12-month lows |
 | TRIAD + trend | The live rule, and the monthly close is above its 10-month average |
 | TRIAD + band | The live rule, and the monthly close is at or below the lower Bollinger band |
 | RSI ≤ 30 | Monthly RSI is at or below 30. Every buy uses the 12% stake |

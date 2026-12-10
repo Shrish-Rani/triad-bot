@@ -1,6 +1,6 @@
 import { calcRsi, calcStochRsi, calcTsi } from "./indicators";
 import { MIN_CONFIDENCE } from "./sizing";
-import { etMonthKey } from "./time";
+import { etWeekKey } from "./time";
 import type { Candle } from "./types";
 
 export type LiveSetup = {
@@ -18,13 +18,13 @@ export type LiveSetup = {
 
 type Bar = { time: number; close: number };
 
-function monthlyCloses(daily: Candle[]): Bar[] {
+function weeklyCloses(daily: Candle[]): Bar[] {
   const now = Date.now() + 60_000;
   const bars: Bar[] = [];
   let key = "";
   for (const day of daily) {
     if (day.time > now) continue;
-    const next = etMonthKey(day.time);
+    const next = etWeekKey(day.time);
     if (next !== key) {
       key = next;
       bars.push({ time: day.time, close: day.close });
@@ -63,8 +63,8 @@ function nearLow(current: number | null, window: number[], fraction: number): bo
 }
 
 export function liveSetup(daily: Candle[]): LiveSetup {
-  const months = monthlyCloses(daily);
-  const closes = months.map((bar) => bar.close);
+  const weeks = weeklyCloses(daily);
+  const closes = weeks.map((bar) => bar.close);
   const empty: LiveSetup = {
     buy: false,
     confidence: 0,
@@ -75,9 +75,9 @@ export function liveSetup(daily: Candle[]): LiveSetup {
     monthStoch: null,
     yearTsiLow: null,
     yearStochLow: null,
-    reason: "Not enough monthly history to judge an absolute low.",
+    reason: "Not enough weekly history to judge a one-year low.",
   };
-  if (closes.length < 36) return empty;
+  if (closes.length < 90) return empty;
 
   const rsi = calcRsi(closes, 14);
   const { tsi } = calcTsi(closes, 25, 13, 7);
@@ -87,25 +87,24 @@ export function liveSetup(daily: Candle[]): LiveSetup {
   const stochNow = k[last];
   const rsiNow = rsi[last];
 
-  const tsiAll = finite(tsi);
-  const stochAll = finite(k);
-  const rsiAll = finite(rsi);
-  const tsiYear = finite(tsi.slice(-12));
-  const stochYear = finite(k.slice(-12));
-  const rsiYear = finite(rsi.slice(-12));
+  const tsiYear = finite(tsi.slice(-52));
+  const stochYear = finite(k.slice(-52));
+  const rsiYear = finite(rsi.slice(-52));
+  const tsiRecent = finite(tsi.slice(-12));
+  const stochRecent = finite(k.slice(-12));
 
-  const tsiMonthOk = nearLow(tsiNow, tsiAll, 0.2);
-  const stochMonthOk = nearLow(stochNow, stochAll, 0.2);
   const tsiYearOk = nearLow(tsiNow, tsiYear, 0.15);
   const stochYearOk = nearLow(stochNow, stochYear, 0.15);
+  const tsiRecentOk = nearLow(tsiNow, tsiRecent, 0.2);
+  const stochRecentOk = nearLow(stochNow, stochRecent, 0.2);
   const washed =
     tsiNow != null && tsiNow <= 0 && stochNow != null && stochNow <= 25;
   const linedUp =
-    washed && tsiMonthOk && stochMonthOk && tsiYearOk && stochYearOk;
+    washed && tsiYearOk && stochYearOk && tsiRecentOk && stochRecentOk;
 
-  const tsiScore = tsiNow == null || tsiAll.length < 8 ? 0 : extremity(tsiNow, tsiAll);
-  const stochScore = stochNow == null || stochAll.length < 8 ? 0 : extremity(stochNow, stochAll);
-  const rsiScore = rsiNow == null || rsiAll.length < 8 ? 0 : extremity(rsiNow, rsiAll);
+  const tsiScore = tsiNow == null || tsiYear.length < 8 ? 0 : extremity(tsiNow, tsiYear);
+  const stochScore = stochNow == null || stochYear.length < 8 ? 0 : extremity(stochNow, stochYear);
+  const rsiScore = rsiNow == null || rsiYear.length < 8 ? 0 : extremity(rsiNow, rsiYear);
   const yearScore =
     tsiYearOk && stochYearOk ? 1 : (tsiYearOk ? 0.5 : 0) + (stochYearOk ? 0.5 : 0);
 
@@ -119,17 +118,17 @@ export function liveSetup(daily: Candle[]): LiveSetup {
 
   const parts = [
     tsiNow == null
-      ? "Monthly True Strength Index is not ready."
-      : `Monthly True Strength Index ${tsiNow.toFixed(1)} versus its year low ${yearTsiLow?.toFixed(1) ?? "—"} and its history low ${tsiAll.length ? Math.min(...tsiAll).toFixed(1) : "—"}.`,
+      ? "Weekly True Strength Index is not ready."
+      : `Weekly True Strength Index ${tsiNow.toFixed(1)} versus its 52-week low ${yearTsiLow?.toFixed(1) ?? "—"}.`,
     stochNow == null
-      ? "Monthly Stoch RSI is not ready."
-      : `Monthly Stoch RSI ${stochNow.toFixed(1)} versus its year low ${yearStochLow?.toFixed(1) ?? "—"} and its history low ${stochAll.length ? Math.min(...stochAll).toFixed(1) : "—"}.`,
-    rsiNow == null ? "" : `Monthly RSI ${rsiNow.toFixed(1)} (year low ${rsiYear.length ? Math.min(...rsiYear).toFixed(1) : "—"}).`,
+      ? "Weekly Stoch RSI is not ready."
+      : `Weekly Stoch RSI ${stochNow.toFixed(1)} versus its 52-week low ${yearStochLow?.toFixed(1) ?? "—"}.`,
+    rsiNow == null ? "" : `Weekly RSI ${rsiNow.toFixed(1)} (52-week low ${rsiYear.length ? Math.min(...rsiYear).toFixed(1) : "—"}).`,
   ].filter(Boolean);
 
   const reason = linedUp
-    ? `Confidence ${confidence}. True Strength Index and Stoch RSI are both at their absolute lows on the month and the year. ${parts.join(" ")}`
-    : `Confidence ${confidence}. No buy — True Strength Index and Stoch RSI are not both sitting on their month and year lows. ${parts.join(" ")}`;
+    ? `Confidence ${confidence}. Weekly True Strength Index and Stoch RSI are both near their lows of the last year. ${parts.join(" ")}`
+    : `Confidence ${confidence}. No buy — weekly True Strength Index and Stoch RSI are not both near the lows of the last year. ${parts.join(" ")}`;
 
   return {
     buy: linedUp && confidence >= MIN_CONFIDENCE,
@@ -184,35 +183,35 @@ function scoreAt(
   );
 }
 
-/** Past months where the live buy rule fired, using only data known that month. */
+/** Past weeks where the live buy rule fired, using only data known that week. */
 export function replaySignals(daily: Candle[]): ReplayTrade[] {
-  const months = monthlyCloses(daily);
-  if (months.length < 48) return [];
-  const closes = months.map((bar) => bar.close);
+  const weeks = weeklyCloses(daily);
+  if (weeks.length < 100) return [];
+  const closes = weeks.map((bar) => bar.close);
   const rsi = calcRsi(closes, 14);
   const { tsi } = calcTsi(closes, 25, 13, 7);
   const { k } = calcStochRsi(closes, 14, 14, 3, 3);
   const trades: ReplayTrade[] = [];
   let armed = true;
 
-  for (let i = 36; i < months.length; i++) {
+  for (let i = 90; i < weeks.length; i++) {
     const tsiNow = tsi[i];
     const stochNow = k[i];
     const rsiNow = rsi[i];
     if (tsiNow == null || stochNow == null) continue;
-    const tsiPast = finite(tsi.slice(0, i + 1));
-    const stochPast = finite(k.slice(0, i + 1));
-    const rsiPast = finite(rsi.slice(0, i + 1));
-    const tsiYear = finite(tsi.slice(Math.max(0, i - 11), i + 1));
-    const stochYear = finite(k.slice(Math.max(0, i - 11), i + 1));
-    if (tsiYear.length < 8 || stochYear.length < 8) continue;
+    const tsiYear = finite(tsi.slice(Math.max(0, i - 51), i + 1));
+    const stochYear = finite(k.slice(Math.max(0, i - 51), i + 1));
+    const rsiYear = finite(rsi.slice(Math.max(0, i - 51), i + 1));
+    const tsiRecent = finite(tsi.slice(Math.max(0, i - 11), i + 1));
+    const stochRecent = finite(k.slice(Math.max(0, i - 11), i + 1));
+    if (tsiYear.length < 40 || stochYear.length < 40) continue;
     const washed = tsiNow <= 0 && stochNow <= 25;
     const lined =
       washed &&
-      nearLow(tsiNow, tsiPast, 0.2) &&
-      nearLow(stochNow, stochPast, 0.2) &&
       nearLow(tsiNow, tsiYear, 0.15) &&
-      nearLow(stochNow, stochYear, 0.15);
+      nearLow(stochNow, stochYear, 0.15) &&
+      nearLow(tsiNow, tsiRecent, 0.2) &&
+      nearLow(stochNow, stochRecent, 0.2);
     if (!lined) {
       armed = true;
       continue;
@@ -222,17 +221,17 @@ export function replaySignals(daily: Candle[]): ReplayTrade[] {
       tsiNow,
       stochNow,
       rsiNow,
-      tsiPast,
-      stochPast,
-      rsiPast,
+      tsiYear,
+      stochYear,
+      rsiYear,
       true,
       true,
     );
     if (confidence < MIN_CONFIDENCE) continue;
     armed = false;
 
-    const entryPrice = months[i].close;
-    const entryTime = months[i].time;
+    const entryPrice = weeks[i].close;
+    const entryTime = weeks[i].time;
     const target = entryPrice * 1.05;
     let exitTime: number | null = null;
     let exitPrice: number | null = null;

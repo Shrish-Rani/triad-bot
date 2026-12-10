@@ -369,7 +369,7 @@ export function TradingDashboard() {
                 TRIAD
               </p>
               <p className="mt-2 max-w-2xl text-base text-[var(--triad-muted)] sm:text-lg">
-                Paper money at real last-trade prices. A buy happens only when monthly True Strength Index and Stoch RSI are both near their lows on the full history and on the last year, and the confidence score clears 78. Size scales with that score, up to 62% of the book at 100. At most 10 positions. Sells at +5%.{" "}
+                Paper money at real last-trade prices. A buy happens only when weekly True Strength Index and Stoch RSI are both near their lows of the last year, and the confidence score clears 78. Size scales with that score, up to 62% of the book at 100. At most 10 positions. Sells at +5%.{" "}
                 <a href="#study" className="text-[var(--triad-ink)] underline decoration-[var(--triad-line)] underline-offset-4">
                   Ten-year study
                 </a>
@@ -697,7 +697,7 @@ export function TradingDashboard() {
                   <strong className="text-[var(--triad-ink)]">True Strength Index</strong> is William Blau&apos;s double-smoothed momentum, not a trend-strength score. Weekly TSI uses 25 and 13, with a 7-period signal. RSI and Stoch RSI are the standard 14-period studies.
                 </p>
                 <p>
-                  A live buy fills at the exchange last trade. Monthly True Strength Index and Stoch RSI both have to be near their lows on the full monthly history and on the last year, with True Strength Index at or below zero and Stoch RSI at or below 25. Confidence must be at least 78. A 78 buys about 12% of the book. A 100 buys 62%. A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open.
+                  A live buy fills at the exchange last trade. Weekly True Strength Index and Stoch RSI both have to be near their lows of the last 52 weeks and of the last 12 weeks, with True Strength Index at or below zero and Stoch RSI at or below 25. Confidence must be at least 78. A 78 buys about 12% of the book. A 100 buys 62%. A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open.
                 </p>
                 <p>
                   The position is sold at the live price once it is up 5% from the fill, or immediately if a fresh damaging headline appears. Entry and exit times are that quote&apos;s timestamp, never a date after the trade. Paper only — not a brokerage order and not financial advice.
@@ -810,7 +810,7 @@ function ReplayPanel({
             Historical replay
           </h2>
           <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
-            Past months when the same monthly True Strength Index and Stoch RSI rule fired. This is not the live account. Each taken signal is sized like a live buy, about 12% of the book at 78 and 62% at 100, sold at +5%, with at most 10 open at once.
+            Past weeks when the same weekly True Strength Index and Stoch RSI rule fired. This is not the live account. Each taken signal is sized like a live buy, about 12% of the book at 78 and 62% at 100, sold at +5%, with at most 10 open at once.
           </p>
         </div>
         <button
@@ -971,7 +971,7 @@ function PositionsBook({
         Positions
       </h2>
       <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
-        A buy fills at the exchange last trade only when monthly True Strength Index and Stoch RSI are both near their month and year lows with confidence of at least 78. A 78 uses about 12% of the book. A 100 uses 62%. Open positions are capped at 10.
+        A buy fills at the exchange last trade only when weekly True Strength Index and Stoch RSI are both near their lows of the last year, with confidence of at least 78. A 78 uses about 12% of the book. A 100 uses 62%. Open positions are capped at 10.
       </p>
       <Tabs defaultValue="open" className="mt-4">
         <TabsList className="bg-[var(--triad-wash)]">

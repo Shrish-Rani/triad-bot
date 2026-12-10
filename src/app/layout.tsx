@@ -24,7 +24,7 @@ const mono = IBM_Plex_Mono({
 export const metadata: Metadata = {
   title: "TRIAD — S&P 500 weekly book",
   description:
-    "Paper-trading book for every S&P 500 company. Buys only when weekly and monthly RSI, True Strength Index, and Stoch RSI are at historical lows, and sells into a modest profit or adverse news.",
+    "Paper-trading book for every S&P 500 company. Buys when weekly True Strength Index and Stoch RSI are near their lows of the last year, and sells into a modest profit or adverse news.",
 };
 
 export default function RootLayout({
