@@ -184,7 +184,7 @@ async function reconcileLocked(input: {
       await note(
         "sell",
         input.symbol,
-        `Sold ${input.symbol} at $${input.price.toFixed(2)} (${exitReason}). Bought at $${open.entryPrice.toFixed(2)}.`,
+        `Sold ${open.shares.toFixed(2)} shares of ${input.symbol} at $${input.price.toFixed(2)} (${exitReason}). Bought at $${open.entryPrice.toFixed(2)}.`,
         input.price,
         stamp,
       );

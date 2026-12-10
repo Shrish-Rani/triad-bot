@@ -9,6 +9,7 @@ import { dollarsForConfidence } from "@/lib/sizing";
 import { formatExactEt, formatDayEt } from "@/lib/time";
 import { EquityChart } from "./equity-chart";
 import { ResearchPanel } from "./research-panel";
+import { TradeAlerts } from "./trade-alerts";
 import { IndicatorCharts } from "./indicator-charts";
 import { PriceChart } from "./price-chart";
 import type { Candle, TradeSignal } from "@/lib/types";
@@ -909,8 +910,9 @@ function PositionsBook({
               {liveAt != null ? ` · last trade ${formatExactEt(liveAt)}` : ""}
             </p>
             <p className="mt-1 text-xs text-[var(--triad-muted)]">
-              This is the public book. It rechecks open prices about every 15 seconds and follows the exchange last trade.
+              This is the public book. It rechecks open prices about every 15 seconds and follows the exchange last trade. A new buy is checked about every 10 minutes. A sale is checked about every 15 seconds. The page then alerts within a few seconds.
             </p>
+            <TradeAlerts alerts={book?.alerts ?? []} loaded={book != null} />
           </div>
         </div>
         {chart.length > 0 ? (

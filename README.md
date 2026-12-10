@@ -12,6 +12,7 @@ The live app is [triad-bot.apps.grok.bot](https://triad-bot.apps.grok.bot). Pric
 - The stake is about 12% of equity at a score of 78 and rises linearly to 62% at 100, limited by the cash on hand.
 - A position is sold at +5% from the fill, or immediately on a damaging headline from the last 16 hours. There is no stop.
 - Fill times are the exchange timestamp of the quote.
+- Turn on **Notify me when TRIAD trades** in the browser you want pinged. A buy or sell shows the symbol, share count, and price so you can place that order yourself. TRIAD does not connect to a brokerage. Leave the page open. Buys are found on the 10-minute check. Sales of open positions are checked about every 15 seconds.
 
 Confidence is
 
