@@ -1,4 +1,5 @@
 import { sql } from "./db";
+import { buildEntryTickets, buildNewsTicket, executionFeed, saveTickets, supersedeTarget } from "./execution";
 import type { NewsRead } from "./headlines";
 import type { LiveSetup } from "./live-signal";
 import { MIN_CONFIDENCE, dollarsForConfidence } from "./sizing";
@@ -188,6 +189,17 @@ async function reconcileLocked(input: {
         input.price,
         stamp,
       );
+      if (exitReason === "news") {
+        await supersedeTarget(open.id);
+        await saveTickets([
+          buildNewsTicket({
+            orderId: open.id,
+            symbol: input.symbol,
+            shares: open.shares,
+            createdAt: stamp,
+          }),
+        ]);
+      }
       await saveSnapshot(stamp, true);
       return { state: "closed", order: closed };
     }
@@ -279,6 +291,16 @@ async function reconcileLocked(input: {
     ],
   );
   if (!rows[0]) return { state: "full", order: null };
+  const opened = mapOrder(rows[0]);
+  await saveTickets(
+    buildEntryTickets({
+      orderId: opened.id,
+      symbol: opened.symbol,
+      shares: opened.shares,
+      price: opened.entryPrice,
+      createdAt: stamp,
+    }),
+  );
   await setCash(cash - dollars);
   await note(
     "buy",
@@ -288,7 +310,7 @@ async function reconcileLocked(input: {
     stamp,
   );
   await saveSnapshot(stamp, true);
-  return { state: "opened", order: mapOrder(rows[0]) };
+  return { state: "opened", order: opened };
 }
 
 export async function saveSnapshot(atIso?: string, force = false) {
@@ -355,6 +377,7 @@ export type BookView = {
   orders: PaperOrder[];
   alerts: { id: number; at: number; kind: string; symbol: string | null; message: string; price: number | null }[];
   snapshots: { at: number; equity: number; cash: number; openCount: number }[];
+  execution: Awaited<ReturnType<typeof executionFeed>>;
   cash: number;
   equity: number;
   openCount: number;
@@ -403,6 +426,7 @@ export async function bookState(): Promise<BookView> {
     equity: cash + market,
     openCount: open.length,
     maxOpen: MAX_OPEN,
+    execution: await executionFeed(),
   };
 }
 

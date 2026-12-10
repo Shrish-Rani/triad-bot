@@ -124,6 +124,18 @@ type PaperOrder = {
   targetPrice: number | null;
 };
 
+type ExecutionTicket = {
+  signalId: string;
+  symbol: string;
+  side: "buy" | "sell";
+  quantity: string;
+  orderType: "limit" | "market";
+  limitPrice: string | null;
+  timeInForce: "day" | "gtc";
+  role: "entry" | "target" | "news";
+  cancelSignalId: string | null;
+};
+
 type BookView = {
   orders: PaperOrder[];
   alerts: { id: number; at: number; kind: string; symbol: string | null; message: string; price: number | null }[];
@@ -132,7 +144,34 @@ type BookView = {
   equity: number;
   openCount: number;
   maxOpen: number;
+  execution?: { live: false; orders: ExecutionTicket[]; afterFill: ExecutionTicket[] };
 };
+
+function ticketLine(ticket: ExecutionTicket, when: string): string {
+  const side = ticket.side === "buy" ? "Buy" : "Sell";
+  const price = ticket.orderType === "limit" && ticket.limitPrice ? ` limit $${ticket.limitPrice}` : " market";
+  const hold = ticket.timeInForce === "gtc" ? "good til canceled" : "day";
+  const cancel = ticket.cancelSignalId ? ` Cancel ${ticket.cancelSignalId} first.` : "";
+  return `${when}${side} ${ticket.quantity} ${ticket.symbol}${price}, ${hold}. ref ${ticket.signalId}.${cancel}`;
+}
+
+function OrderTickets({ book }: { book: BookView | null }) {
+  const now = book?.execution?.orders ?? [];
+  const later = book?.execution?.afterFill ?? [];
+  if (now.length === 0 && later.length === 0) return null;
+  return (
+    <div className="mt-3 space-y-1 rounded-xl border border-[var(--triad-line)] bg-[var(--triad-wash)] px-3 py-2 text-xs text-[var(--triad-ink)]">
+      <div className="uppercase tracking-[0.14em] text-[var(--triad-muted)]">Order ticket</div>
+      {now.map((ticket) => (
+        <p key={ticket.signalId}>{ticketLine(ticket, "")}</p>
+      ))}
+      {later.map((ticket) => (
+        <p key={ticket.signalId}>{ticketLine(ticket, "After the buy fills: ")}</p>
+      ))}
+      <p className="text-[var(--triad-muted)]">Copy these fields unchanged. This site has not sent them.</p>
+    </div>
+  );
+}
 
 export function TradingDashboard() {
   const [board, setBoard] = useState<Board | null>(null);
@@ -910,9 +949,10 @@ function PositionsBook({
               {liveAt != null ? ` · last trade ${formatExactEt(liveAt)}` : ""}
             </p>
             <p className="mt-1 text-xs text-[var(--triad-muted)]">
-              This is the public book. It rechecks open prices about every 15 seconds and follows the exchange last trade. A new buy is checked about every 10 minutes. A sale is checked about every 15 seconds. The page then alerts within a few seconds.
+              This is the public book. It rechecks open prices about every 15 seconds and follows the exchange last trade. A new buy is checked about every 10 minutes. A sale is checked about every 15 seconds. The page then alerts within a few seconds. Each new fill is also saved as an exact order ticket. This site does not send that ticket to a brokerage.
             </p>
             <TradeAlerts alerts={book?.alerts ?? []} loaded={book != null} />
+            <OrderTickets book={book} />
           </div>
         </div>
         {chart.length > 0 ? (
