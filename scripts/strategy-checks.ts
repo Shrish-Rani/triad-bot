@@ -233,7 +233,7 @@ async function main() {
       "migration 004 backfills strategy ids, is repeatable, and keeps lots unchanged",
       after[0].strategy_id === "weekly-v1" &&
         after[1].strategy_id === "monthly-v1" &&
-        JSON.stringify(after.map(({ strategy_id: _, ...rest }) => rest)) === JSON.stringify(before),
+        JSON.stringify(after.map((row) => Object.fromEntries(Object.entries(row).filter(([k]) => k !== "strategy_id")))) === JSON.stringify(before),
     );
     await db.close();
   }

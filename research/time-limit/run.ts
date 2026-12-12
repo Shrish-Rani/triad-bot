@@ -10,7 +10,6 @@ import {
   MONTHLY_PARAMS,
   paramSignals,
   WEEKLY_PARAMS,
-  type SignalBar,
   type SignalSet,
 } from "./signals";
 

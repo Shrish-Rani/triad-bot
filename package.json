@@ -7,7 +7,10 @@
     "build": "next build && node scripts/migrate.mjs",
     "start": "next start --port 3847",
     "lint": "eslint",
-    "test:indicators": "npx tsx scripts/smoke-book.ts"
+    "test:indicators": "npx tsx scripts/smoke-book.ts",
+    "test:strategy": "npx tsx scripts/strategy-checks.ts",
+    "profile:desk": "npx tsx scripts/profile-desk.ts",
+    "research:upgrade": "npx tsx research/strategy-upgrade/run.ts"
   },
   "dependencies": {
     "@electric-sql/pglite": "^0.6.0",
