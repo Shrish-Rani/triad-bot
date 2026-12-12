@@ -59,7 +59,21 @@ type Board = {
   profitPct: number;
   stopPct: number | null;
   replays?: Replay[];
+  strategy?: StrategyInfo;
 };
+
+type StrategyInfo = {
+  id: string;
+  label: string;
+  summary: string;
+  rules: string;
+  signalBar: "in-progress" | "completed";
+  targetPct: number;
+  sizingText: string;
+  source: string;
+};
+
+const LOADING_STRATEGY = "Loading the active strategy.";
 
 type Trade = {
   entryTime: number;
@@ -82,6 +96,7 @@ type Detail = {
   };
   action: Action;
   reasons: string[];
+  strategy?: StrategyInfo;
   thresholds: { rsi: number | null; tsi: number | null; stochK: number | null };
   totalReturnPct: number;
   endingValue: number;
@@ -97,6 +112,7 @@ type Detail = {
     stochK: number | null;
     stochD: number | null;
   }[];
+  monthly: Detail["weekly"];
   daily: Candle[];
 };
 
@@ -122,6 +138,8 @@ type PaperOrder = {
   lastPriceTime: number | null;
   confidence: number | null;
   targetPrice: number | null;
+  strategyId: string | null;
+  strategyLabel: string;
 };
 
 type ExecutionTicket = {
@@ -145,6 +163,7 @@ type BookView = {
   openCount: number;
   maxOpen: number;
   execution?: { live: false; orders: ExecutionTicket[]; afterFill: ExecutionTicket[] };
+  strategy?: StrategyInfo;
 };
 
 function ticketLine(ticket: ExecutionTicket, when: string): string {
@@ -309,6 +328,7 @@ export function TradingDashboard() {
     });
   }, [rows, query, filter, universe]);
 
+  const strategy = book?.strategy ?? board?.strategy ?? null;
   const buys = rows.filter((r) => r.action === "buy").length;
   const avoids = rows.filter((r) => r.action === "avoid").length;
   const best = rows[0];
@@ -369,7 +389,8 @@ export function TradingDashboard() {
                 TRIAD
               </p>
               <p className="mt-2 max-w-2xl text-base text-[var(--triad-muted)] sm:text-lg">
-                Paper money at real last-trade prices. A buy happens only when weekly True Strength Index and Stoch RSI are both near their lows of the last year, and the confidence score clears 78. Size scales with that score, up to 62% of the book at 100. At most 10 positions. Sells at +5%.{" "}
+                Paper money at real last-trade prices.{" "}
+                {strategy ? `${strategy.summary} Size scales with that score, up to 62% of the book at 100. At most 10 positions. Sells at +${strategy.targetPct}%.` : LOADING_STRATEGY}{" "}
                 <a href="#study" className="text-[var(--triad-ink)] underline decoration-[var(--triad-line)] underline-offset-4">
                   Ten-year study
                 </a>
@@ -427,7 +448,7 @@ export function TradingDashboard() {
         {loading && !board && (
           <div className="flex items-center gap-2 rounded-xl border border-[var(--triad-line)] bg-white/70 px-4 py-8 text-[var(--triad-muted)]">
             <Loader2 className="size-4 animate-spin" />
-            Reading 10 years of monthly prices for the S&amp;P 500, Invesco QQQ, and the Nasdaq Composite. Buys stay empty until True Strength Index and Stoch RSI are both at a real low.
+            Reading 10 years of daily prices for the S&amp;P 500, Invesco QQQ, and the Nasdaq Composite.
           </div>
         )}
 
@@ -438,6 +459,7 @@ export function TradingDashboard() {
         />
         <ResearchPanel />
         <ReplayPanel
+          strategy={strategy}
           replays={replays.filter((trade) => matchesUniverse(trade.symbol, universe))}
           open={showReplay}
           onToggle={() => setShowReplay((value) => !value)}
@@ -625,8 +647,13 @@ export function TradingDashboard() {
               <PriceChart candles={chart.candles} signals={[]} />
             </div>
 
+            {detail.strategy && (
+              <p className="text-xs text-[var(--triad-muted)]">
+                {detail.strategy.id.startsWith("monthly") ? "Monthly" : "Weekly"} indicators, matching {detail.strategy.label}.
+              </p>
+            )}
             <IndicatorCharts
-              series={detail.weekly}
+              series={detail.strategy?.id.startsWith("monthly") ? detail.monthly : detail.weekly}
               params={{
                 rsiPeriod: 14,
                 rsiOversold: detail.thresholds.rsi ?? 30,
@@ -694,16 +721,22 @@ export function TradingDashboard() {
               </TabsContent>
               <TabsContent value="rules" className="space-y-3 text-sm leading-relaxed text-[var(--triad-muted)]">
                 <p>
-                  <strong className="text-[var(--triad-ink)]">True Strength Index</strong> is William Blau&apos;s double-smoothed momentum, not a trend-strength score. Weekly TSI uses 25 and 13, with a 7-period signal. RSI and Stoch RSI are the standard 14-period studies.
+                  <strong className="text-[var(--triad-ink)]">True Strength Index</strong> is William Blau&apos;s double-smoothed momentum, not a trend-strength score. It uses 25 and 13, with a 7-period signal, and keeps its sign. RSI and Stoch RSI are the standard 14-period studies.
                 </p>
                 <p>
-                  A live buy fills at the exchange last trade. Weekly True Strength Index and Stoch RSI both have to be near their lows of the last 52 weeks and of the last 12 weeks, with True Strength Index at or below zero and Stoch RSI at or below 25. Confidence must be at least 78. A 78 buys about 12% of the book. A 100 buys 62%. A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open.
+                  <strong className="text-[var(--triad-ink)]">{detail.strategy?.label ?? "Active strategy"}.</strong>{" "}
+                  {detail.strategy ? `${detail.strategy.rules} ${detail.strategy.sizingText}` : LOADING_STRATEGY} A damaging headline from the last 16 hours blocks the buy. At most 10 positions stay open. A live buy fills at the exchange last trade.
                 </p>
                 <p>
                   The position is sold at the live price once it is up 5% from the fill, or immediately if a fresh damaging headline appears. Entry and exit times are that quote&apos;s timestamp, never a date after the trade. Paper only — not a brokerage order and not financial advice.
                 </p>
                 <p className="text-xs">
-                  Latest weekly close on this chart: {detail.weekly.at(-1) ? formatDayEt(detail.weekly.at(-1)!.time) : "—"}.
+                  Latest {detail.strategy?.id.startsWith("monthly") ? "monthly" : "weekly"} close on this chart:{" "}
+                  {(() => {
+                    const series = detail.strategy?.id.startsWith("monthly") ? detail.monthly : detail.weekly;
+                    return series.at(-1) ? formatDayEt(series.at(-1)!.time) : "—";
+                  })()}
+                  . Lots opened under an earlier rule keep that rule&apos;s +5% target; the new rule only decides new buys.
                 </p>
               </TabsContent>
             </Tabs>
@@ -788,11 +821,13 @@ function replayCurve(trades: Replay[]): { equity: number[]; times: number[] } {
 }
 
 function ReplayPanel({
+  strategy,
   replays,
   open,
   onToggle,
   loading,
 }: {
+  strategy: StrategyInfo | null;
   replays: Replay[];
   open: boolean;
   onToggle: () => void;
@@ -810,7 +845,10 @@ function ReplayPanel({
             Historical replay
           </h2>
           <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
-            Past weeks when the same weekly True Strength Index and Stoch RSI rule fired. This is not the live account. Each taken signal is sized like a live buy, about 12% of the book at 78 and 62% at 100, sold at +5%, with at most 10 open at once.
+            {strategy
+              ? `Past signals from ${strategy.label}, one per signal run, read from finished bars and filled at the next session's open.`
+              : LOADING_STRATEGY}{" "}
+            This is not the live account. Each taken signal is sized like a live buy, about 12% of the book at 78 and 62% at 100, sold at +5%, with at most 10 open at once.
           </p>
         </div>
         <button
@@ -827,7 +865,7 @@ function ReplayPanel({
             <p className="text-sm text-[var(--triad-muted)]">
               {loading
                 ? "Historical signals appear as each batch of prices loads."
-                : "No past month in the loaded names met the absolute-low rule."}
+                : "No past bar in the loaded names met the active rule."}
             </p>
           ) : (
             <>
@@ -971,7 +1009,7 @@ function PositionsBook({
         Positions
       </h2>
       <p className="mt-1 max-w-3xl text-sm text-[var(--triad-muted)]">
-        A buy fills at the exchange last trade only when weekly True Strength Index and Stoch RSI are both near their lows of the last year, with confidence of at least 78. A 78 uses about 12% of the book. A 100 uses 62%. Open positions are capped at 10.
+        Active strategy: {book?.strategy ? `${book.strategy.label}. ${book.strategy.summary}` : LOADING_STRATEGY} A 78 uses about 12% of the book. A 100 uses 62%. Open positions are capped at 10. Each lot shows the rule that opened it and keeps that rule&apos;s target.
       </p>
       <Tabs defaultValue="open" className="mt-4">
         <TabsList className="bg-[var(--triad-wash)]">
@@ -982,7 +1020,7 @@ function PositionsBook({
         <TabsContent value="open" className="mt-4">
           {open.length === 0 ? (
             <p className="py-6 text-sm text-[var(--triad-muted)]">
-              No open paper buys. Nothing in the S&amp;P 500, Invesco QQQ, or the Nasdaq Composite is at an absolute month-and-year low for both True Strength Index and Stoch RSI right now, or the open slots are already full.
+              No open paper buys. Nothing in the S&amp;P 500, Invesco QQQ, or the Nasdaq Composite meets the active rule right now, or the open slots are already full.
             </p>
           ) : (
             <div className="grid gap-3">
@@ -1048,6 +1086,7 @@ function OpenCard({ order, quote }: { order: PaperOrder; quote?: LeaderRow }) {
             Bought at ${order.entryPrice.toFixed(2)}
           </div>
           <div className="text-xs text-[var(--triad-muted)]">{formatExactEt(order.entryTime)}</div>
+          <StrategyTag order={order} />
           <div className="mt-1 font-mono text-xs text-[var(--triad-muted)]">
             {order.shares.toFixed(2)} shares · ${(order.shares * order.entryPrice).toFixed(0)} of the book
           </div>
@@ -1096,6 +1135,7 @@ function ClosedCard({ order }: { order: PaperOrder }) {
       <div className="text-xs uppercase tracking-[0.14em] text-[var(--triad-muted)]">
         {order.symbol} · {order.exitReason}
       </div>
+      <StrategyTag order={order} />
       <div className="mt-2 grid gap-3 sm:grid-cols-2">
         <div>
           <div className="text-xs text-[var(--triad-muted)]">Bought</div>
@@ -1139,7 +1179,7 @@ function NameOrders({
   if (!orders.length) {
     return (
       <p className="py-6 text-sm text-[var(--triad-muted)]">
-        This name has no live paper order. Buys show up in Positions when two oscillators are at a relative low.
+        This name has no live paper order. Buys show up in Positions when the active rule fires.
       </p>
     );
   }
@@ -1154,6 +1194,14 @@ function NameOrders({
         <ClosedCard key={order.id} order={order} />
       ))}
     </div>
+  );
+}
+
+function StrategyTag({ order }: { order: PaperOrder }) {
+  return (
+    <span className="mt-1 inline-flex rounded-full bg-[var(--triad-wash)] px-2 py-0.5 text-[11px] text-[var(--triad-muted)]">
+      Opened under {order.strategyLabel ?? "an earlier rule"}
+    </span>
   );
 }
 

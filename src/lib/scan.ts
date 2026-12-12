@@ -1,9 +1,13 @@
 import { analyzeBook, refineTradesWithHourly, type BookParams, type BookResult } from "./book";
 import { readNews, type NewsRead } from "./headlines";
-import { liveSetup, replaySignals, type ReplayTrade } from "./live-signal";
+import type { ReplayTrade } from "./live-signal";
 import { fetchFreshNews } from "./newsfeed";
-import { isOpen, reconcilePaper } from "./paper";
+import { isOpen, lastEntryTimes, reconcilePaper } from "./paper";
 import { findCompany, loadSp500, type Company } from "./sp500";
+import { activeStrategy, publicStrategy, type PublicStrategy } from "./strategy/active";
+import { entryWindowOpen, evaluateLive, replayTrades } from "./strategy/live";
+import { etDate } from "./strategy/market-time";
+import { etMonthKey, etWeekKey } from "./time";
 import type { Candle } from "./types";
 import { fetchChart, type Headline, type LiveQuote } from "./yahoo";
 
@@ -35,6 +39,7 @@ export type Leaderboard = {
   profitPct: number;
   stopPct: number | null;
   replays: (ReplayTrade & { symbol: string; name: string })[];
+  strategy: PublicStrategy;
 };
 
 type MarketSnap = {
@@ -44,8 +49,25 @@ type MarketSnap = {
   headlines: Headline[];
 };
 
-const marketCache = new Map<string, MarketSnap>();
-const MARKET_TTL_MS = 10 * 60_000;
+type History = { daily: Candle[]; fetchedAt: number; period: string };
+type QuoteSnap = { quote: LiveQuote | null; recent: Candle[]; at: number };
+
+const histories = new Map<string, History>();
+const quotes = new Map<string, QuoteSnap>();
+/** Ten years of daily candles change only when a bar completes or Yahoo corrects data. */
+const HISTORY_TTL_MS = 6 * 60 * 60_000;
+const QUOTE_TTL_MS = 5 * 60_000;
+export const marketRequests = { history: 0, quote: 0 };
+
+let fetcher: typeof fetchChart = fetchChart;
+/** Test and profiling hook: swaps the Yahoo client. */
+export function setMarketFetcher(next: typeof fetchChart | null) {
+  fetcher = next ?? fetchChart;
+  histories.clear();
+  quotes.clear();
+  marketRequests.history = 0;
+  marketRequests.quote = 0;
+}
 
 export const BOOK_POLICY = { profitPct: 5, stopPct: null as number | null };
 
@@ -66,30 +88,55 @@ async function mapPool<T, R>(
   return out;
 }
 
-async function loadMarket(company: Company): Promise<MarketSnap | null> {
-  const hit = marketCache.get(company.symbol);
-  if (hit && Date.now() - hit.at < MARKET_TTL_MS) return hit;
-  const chart = await fetchChart(company.yahoo, "1d", "10y");
+const periodKey = (ms: number) => `${etWeekKey(ms)}|${etMonthKey(ms)}`;
+
+async function loadHistory(company: Company, now: number): Promise<History | null> {
+  const hit = histories.get(company.symbol);
+  if (hit && now - hit.fetchedAt < HISTORY_TTL_MS && hit.period === periodKey(now)) return hit;
+  marketRequests.history++;
+  const chart = await fetcher(company.yahoo, "1d", "10y");
   if (!chart || chart.candles.length < 80) return hit ?? null;
-  const headlines: Headline[] = [];
-  const now = Date.now() + 60_000;
-  const snap: MarketSnap = {
-    at: Date.now(),
-    quote: chart.quote
-      ? {
-          ...chart.quote,
-          time: Math.min(chart.quote.time, Date.now()),
-        }
-      : null,
-    daily: chart.candles.filter((candle) => candle.time <= now),
-    headlines,
-  };
-  marketCache.set(company.symbol, snap);
-  return snap;
+  const next = { daily: chart.candles, fetchedAt: now, period: periodKey(now) };
+  histories.set(company.symbol, next);
+  return next;
 }
 
-async function quoteRow(company: Company, snap: MarketSnap): Promise<LeaderRow> {
-  const setup = liveSetup(snap.daily);
+async function loadQuote(company: Company, now: number): Promise<QuoteSnap | null> {
+  const hit = quotes.get(company.symbol);
+  if (hit && now - hit.at < QUOTE_TTL_MS) return hit;
+  marketRequests.quote++;
+  const chart = await fetcher(company.yahoo, "1d", "5d");
+  if (!chart) return hit ?? null;
+  const next = { quote: chart.quote, recent: chart.candles, at: now };
+  quotes.set(company.symbol, next);
+  return next;
+}
+
+/** Overlays the latest few sessions on the cached history, one candle per New York date. */
+export function mergeCandles(history: Candle[], recent: Candle[]): Candle[] {
+  if (!recent.length) return history;
+  const byDate = new Map(history.map((c) => [etDate(c.time), c]));
+  for (const c of recent) byDate.set(etDate(c.time), c);
+  return [...byDate.values()].sort((a, b) => a.time - b.time);
+}
+
+async function loadMarket(company: Company, withQuote: boolean): Promise<MarketSnap | null> {
+  const now = Date.now();
+  const history = await loadHistory(company, now);
+  if (!history) return null;
+  const quote = withQuote ? await loadQuote(company, now) : null;
+  const limit = now + 60_000;
+  const daily = (quote ? mergeCandles(history.daily, quote.recent) : history.daily).filter((c) => c.time <= limit);
+  return {
+    at: now,
+    quote: quote?.quote ? { ...quote.quote, time: Math.min(quote.quote.time, now) } : null,
+    daily,
+    headlines: [],
+  };
+}
+
+async function quoteRow(company: Company, snap: MarketSnap, lastEntry: number | null): Promise<LeaderRow> {
+  const setup = evaluateLive(activeStrategy(), company.symbol, snap.daily, Date.now(), lastEntry).setup;
   const held = await isOpen(company.symbol);
   const price = snap.quote?.price ?? snap.daily[snap.daily.length - 1]?.close ?? null;
   const priceTime = snap.quote?.time ?? snap.daily[snap.daily.length - 1]?.time ?? Date.now();
@@ -120,8 +167,10 @@ export async function scanSymbols(symbols: string[]): Promise<Leaderboard> {
   const universe = loadSp500().filter((c) => wanted.has(c.symbol.toUpperCase()));
   const loaded = await mapPool(universe, 8, async (company) => ({
     company,
-    snap: await loadMarket(company),
+    snap: await loadMarket(company, true),
   }));
+  const strategy = activeStrategy();
+  const entries = await lastEntryTimes();
   const rows: LeaderRow[] = [];
   const replays: Leaderboard["replays"] = [];
   let failed = 0;
@@ -149,8 +198,8 @@ export async function scanSymbols(symbols: string[]): Promise<Leaderboard> {
       });
       continue;
     }
-    rows.push(await quoteRow(item.company, item.snap));
-    for (const trade of replaySignals(item.snap.daily)) {
+    rows.push(await quoteRow(item.company, item.snap, entries.get(item.company.symbol) ?? null));
+    for (const trade of replayTrades(strategy, item.snap.daily, Date.now())) {
       replays.push({ ...trade, symbol: item.company.symbol, name: item.company.name });
     }
   }
@@ -163,35 +212,50 @@ export async function scanSymbols(symbols: string[]): Promise<Leaderboard> {
     profitPct: BOOK_POLICY.profitPct,
     stopPct: null,
     replays,
+    strategy: publicStrategy(strategy),
   };
 }
 
-/** Server-only. Opens and closes paper orders. Not used by public routes. */
+/**
+ * Server-only. Opens and closes paper orders under the active strategy. Held tickers are marked
+ * and checked for headline exits every scan. Finished-bar strategies fetch a quote only for
+ * held tickers and live candidates, and buy only during the regular session.
+ */
 export async function executeSymbols(symbols: string[]): Promise<void> {
   const wanted = new Set(symbols.map((s) => s.toUpperCase()));
   const universe = loadSp500().filter((c) => wanted.has(c.symbol.toUpperCase()));
-  const loaded = await mapPool(universe, 4, async (company) => ({
-    company,
-    snap: await loadMarket(company),
-  }));
+  const strategy = activeStrategy();
+  const entries = await lastEntryTimes();
+  const now = Date.now();
+  const loaded = await mapPool(universe, 4, async (company) => {
+    const held = await isOpen(company.symbol);
+    const lastEntry = entries.get(company.symbol) ?? null;
+    let snap = await loadMarket(company, held || strategy.signalBar === "in-progress");
+    if (!snap) return null;
+    const live = evaluateLive(strategy, company.symbol, snap.daily, now, lastEntry);
+    if (!held && !live.setup.buy) return null;
+    if (!snap.quote) snap = await loadMarket(company, true);
+    return snap ? { company, snap, live, held } : null;
+  });
   for (const item of loaded) {
-    if (!item.snap) continue;
-    const setup = liveSetup(item.snap.daily);
-    const held = await isOpen(item.company.symbol);
-    const headlines = setup.buy || held ? await fetchFreshNews(item.company) : [];
-    const news = readNews(item.company, headlines, Date.now());
-    const price = item.snap.quote?.price ?? item.snap.daily.at(-1)?.close;
-    const priceTime = item.snap.quote?.time ?? item.snap.daily.at(-1)?.time ?? Date.now();
+    if (!item) continue;
+    const { company, snap, live, held } = item;
+    const price = snap.quote?.price ?? snap.daily.at(-1)?.close;
+    const priceTime = snap.quote?.time ?? snap.daily.at(-1)?.time ?? now;
     if (price == null) continue;
+    if (!held && !entryWindowOpen(strategy, now, snap.quote?.time ?? null)) continue;
+    const headlines = live.setup.buy || held ? await fetchFreshNews(company) : [];
+    const news = readNews(company, headlines, Date.now());
     await reconcilePaper({
-      symbol: item.company.symbol,
-      name: item.company.name,
+      symbol: company.symbol,
+      name: company.name,
       price,
       priceTime: Math.min(priceTime, Date.now()),
-      profitPct: BOOK_POLICY.profitPct,
+      profitPct: strategy.targetPct,
       stopPct: null,
-      setup,
+      setup: live.setup,
       news,
+      strategy,
     });
   }
 }
@@ -199,7 +263,7 @@ export async function executeSymbols(symbols: string[]): Promise<void> {
 export async function loadCompany(symbol: string, params: BookParams) {
   const company = findCompany(symbol);
   if (!company) return null;
-  const snap = await loadMarket(company);
+  const snap = await loadMarket(company, true);
   if (!snap) return null;
   const hourly = await fetchChart(company.yahoo, "60m", "730d");
   const news = readNews(company, snap.headlines, snap.quote?.time ?? Date.now());
@@ -211,14 +275,20 @@ export async function loadCompany(symbol: string, params: BookParams) {
   );
   const trades = refineTradesWithHourly(book.trades, hourly?.candles ?? []);
   const daily = snap.daily.slice(-420);
+  const strategy = activeStrategy();
+  const entries = await lastEntryTimes();
+  const live = evaluateLive(strategy, company.symbol, snap.daily, Date.now(), entries.get(company.symbol) ?? null);
+  const held = await isOpen(company.symbol);
+  const action: BookResult["action"] = held ? "hold" : live.setup.buy ? (news.status === "adverse" ? "avoid" : "buy") : "hold";
   return {
     company,
     quote: snap.quote,
     news,
     profitPct: params.profitPct,
     stopPct: params.stopPct,
-    action: book.action,
-    reasons: book.reasons,
+    strategy: publicStrategy(strategy),
+    action,
+    reasons: [live.setup.reason],
     thresholds: book.thresholds,
     totalReturnPct: book.totalReturnPct,
     endingValue: book.endingValue,

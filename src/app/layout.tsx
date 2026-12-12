@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import type { ReactNode } from "react";
 import { IBM_Plex_Mono, IBM_Plex_Sans, Syne } from "next/font/google";
+import { activeStrategy } from "@/lib/strategy/active";
 import "./globals.css";
 
 const display = Syne({
@@ -22,9 +23,8 @@ const mono = IBM_Plex_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "TRIAD — S&P 500 weekly book",
-  description:
-    "Paper-trading book for every S&P 500 company. Buys when weekly True Strength Index and Stoch RSI are near their lows of the last year, and sells into a modest profit or adverse news.",
+  title: `TRIAD — S&P 500 paper book (${activeStrategy().label})`,
+  description: `Paper-trading book for every S&P 500 company. ${activeStrategy().summary} Sells at +5% or on adverse news.`,
 };
 
 export default function RootLayout({

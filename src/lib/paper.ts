@@ -2,7 +2,10 @@ import { sql } from "./db";
 import { buildEntryTickets, buildNewsTicket, executionFeed, saveTickets, supersedeTarget } from "./execution";
 import type { NewsRead } from "./headlines";
 import type { LiveSetup } from "./live-signal";
-import { MIN_CONFIDENCE, dollarsForConfidence } from "./sizing";
+import { MIN_CONFIDENCE } from "./sizing";
+import { activeStrategy, publicStrategy, type PublicStrategy } from "./strategy/active";
+import { strategyLabel, type StrategyDef } from "./strategy/registry";
+import { positionDollars } from "./strategy/sizing";
 
 const BOOK = 10_000;
 const LII_TARGET = BOOK * 0.62;
@@ -40,6 +43,8 @@ export type PaperOrder = {
   lastPriceTime: number | null;
   confidence: number | null;
   targetPrice: number | null;
+  strategyId: string | null;
+  strategyLabel: string;
 };
 
 type Row = {
@@ -62,6 +67,7 @@ type Row = {
   last_price_time: Date | string | null;
   confidence?: number | null;
   target_price?: number | null;
+  strategy_id?: string | null;
 };
 
 function ms(value: Date | string | null): number | null {
@@ -91,6 +97,8 @@ function mapOrder(row: Row): PaperOrder {
     lastPriceTime: ms(row.last_price_time),
     confidence: row.confidence == null ? null : Number(row.confidence),
     targetPrice: row.target_price == null ? null : Number(row.target_price),
+    strategyId: row.strategy_id ?? null,
+    strategyLabel: strategyLabel(row.strategy_id),
   };
 }
 
@@ -139,6 +147,7 @@ export async function reconcilePaper(input: {
   stopPct: number | null;
   setup: LiveSetup;
   news: NewsRead;
+  strategy?: StrategyDef;
 }): Promise<{ state: "opened" | "open" | "closed" | "flat" | "avoid" | "full"; order: PaperOrder | null }> {
   return withLock(() => reconcileLocked(input));
 }
@@ -152,7 +161,9 @@ async function reconcileLocked(input: {
   stopPct: number | null;
   setup: LiveSetup;
   news: NewsRead;
+  strategy?: StrategyDef;
 }): Promise<{ state: "opened" | "open" | "closed" | "flat" | "avoid" | "full"; order: PaperOrder | null }> {
+  const strategy = input.strategy ?? activeStrategy();
   const stamp = tradeStamp(input.priceTime);
   const existing = await sql<Row>(
     "select * from paper_orders where symbol = $1 and status = 'open' limit 1",
@@ -214,7 +225,7 @@ async function reconcileLocked(input: {
     await note(
       "blocked",
       input.symbol,
-      `${input.symbol} is at a month-and-year low, but today's headline blocks the buy: ${input.news.headline?.title ?? "adverse news"}.`,
+      `${input.symbol} qualifies under ${strategy.label}, but today's headline blocks the buy: ${input.news.headline?.title ?? "adverse news"}.`,
       input.price,
       stamp,
     );
@@ -243,7 +254,7 @@ async function reconcileLocked(input: {
   for (const row of openRows) {
     market += Number(row.shares) * Number(row.last_price ?? row.entry_price);
   }
-  const dollars = dollarsForConfidence(input.setup.confidence, cash + market, cash);
+  const dollars = positionDollars(strategy.sizing, input.setup.confidence, cash + market, cash);
   if (dollars <= 0) {
     await note(
       "cash",
@@ -260,15 +271,15 @@ async function reconcileLocked(input: {
     input.news.headline != null
       ? `Latest headline: ${input.news.headline.title}`
       : "No company headline in the last 16 hours.";
-  const reason = `Bought ${shares.toFixed(2)} shares at $${input.price.toFixed(2)} ($${dollars.toFixed(0)}, ${Math.round((dollars / Math.max(cash + market, 1)) * 100)}% of the book). Confidence ${input.setup.confidence}/100. ${input.setup.reason} ${newsLine}`;
+  const reason = `${strategy.label}. Bought ${shares.toFixed(2)} shares at $${input.price.toFixed(2)} ($${dollars.toFixed(0)}, ${Math.round((dollars / Math.max(cash + market, 1)) * 100)}% of the book). Confidence ${input.setup.confidence}/100. ${input.setup.reason} ${newsLine}`;
   const target = input.price * (1 + input.profitPct / 100);
   const rows = await sql<Row>(
     `insert into paper_orders (
        symbol, name, status, entry_price, entry_time, shares,
        entry_rsi, entry_tsi, entry_stoch, reason, headline,
-       last_price, last_price_time, confidence, month_tsi, month_stoch, target_price
+       last_price, last_price_time, confidence, month_tsi, month_stoch, target_price, strategy_id
      )
-     select $1, $2, 'open', $3, $4, $5, $6, $7, $8, $9, $10, $3, $4, $11, $12, $13, $14
+     select $1, $2, 'open', $3, $4, $5, $6, $7, $8, $9, $10, $3, $4, $11, $12, $13, $14, $16
      where (select count(*) from paper_orders where status = 'open') < $15
        and not exists (select 1 from paper_orders where symbol = $1 and status = 'open')
      returning *`,
@@ -288,6 +299,7 @@ async function reconcileLocked(input: {
       input.setup.monthStoch,
       target,
       MAX_OPEN,
+      strategy.id,
     ],
   );
   if (!rows[0]) return { state: "full", order: null };
@@ -305,7 +317,7 @@ async function reconcileLocked(input: {
   await note(
     "buy",
     input.symbol,
-    `Bought ${shares.toFixed(2)} shares of ${input.symbol} at $${input.price.toFixed(2)} for $${dollars.toFixed(0)}. Confidence ${input.setup.confidence}/100.`,
+    `Bought ${shares.toFixed(2)} shares of ${input.symbol} at $${input.price.toFixed(2)} for $${dollars.toFixed(0)}. Confidence ${input.setup.confidence}/100. ${strategy.label}.`,
     input.price,
     stamp,
   );
@@ -378,6 +390,7 @@ export type BookView = {
   alerts: { id: number; at: number; kind: string; symbol: string | null; message: string; price: number | null }[];
   snapshots: { at: number; equity: number; cash: number; openCount: number }[];
   execution: Awaited<ReturnType<typeof executionFeed>>;
+  strategy: PublicStrategy;
   cash: number;
   equity: number;
   openCount: number;
@@ -427,6 +440,7 @@ export async function bookState(): Promise<BookView> {
     openCount: open.length,
     maxOpen: MAX_OPEN,
     execution: await executionFeed(),
+    strategy: publicStrategy(),
   };
 }
 
@@ -460,6 +474,14 @@ export async function resizeLiiLot() {
       await setCash(cash + (Number(row.exit_price) - entry) * extraShares);
     }
   }
+}
+
+/** Most recent paper entry per ticker, for episode re-entry. */
+export async function lastEntryTimes(): Promise<Map<string, number>> {
+  const rows = await sql<{ symbol: string; at: Date | string }>(
+    "select symbol, max(entry_time) as at from paper_orders group by symbol",
+  );
+  return new Map(rows.map((row) => [row.symbol, ms(row.at) ?? 0]));
 }
 
 export async function isOpen(symbol: string): Promise<boolean> {

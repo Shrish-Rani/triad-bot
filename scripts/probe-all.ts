@@ -1,4 +1,5 @@
-import { liveSetup } from "../src/lib/live-signal";
+import { activeStrategy } from "../src/lib/strategy/active";
+import { evaluateLive } from "../src/lib/strategy/live";
 import { loadSp500 } from "../src/lib/sp500";
 import { fetchChart } from "../src/lib/yahoo";
 
@@ -11,7 +12,7 @@ async function main() {
       const company = names[cursor++];
       const chart = await fetchChart(company.yahoo, "1d", "10y");
       if (!chart) continue;
-      const setup = liveSetup(chart.candles);
+      const setup = evaluateLive(activeStrategy(), company.symbol, chart.candles, Date.now()).setup;
       out.push({
         symbol: company.symbol,
         buy: setup.buy,

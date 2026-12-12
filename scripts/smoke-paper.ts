@@ -1,5 +1,4 @@
 import { fetchFreshNews } from "../src/lib/newsfeed";
-import { liveSetup } from "../src/lib/live-signal";
 import { listPaperOrders } from "../src/lib/paper";
 import { loadSp500 } from "../src/lib/sp500";
 import { scanSymbols } from "../src/lib/scan";
@@ -32,7 +31,6 @@ async function main() {
   );
   const future = orders.filter((o) => o.entryTime > Date.now() + 60_000);
   if (future.length) throw new Error("future fill");
-  void liveSetup;
 }
 
 main();

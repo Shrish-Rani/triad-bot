@@ -1,4 +1,5 @@
-import { liveSetup } from "../src/lib/live-signal";
+import { activeStrategy } from "../src/lib/strategy/active";
+import { evaluateLive } from "../src/lib/strategy/live";
 import { loadSp500 } from "../src/lib/sp500";
 import { fetchChart } from "../src/lib/yahoo";
 
@@ -18,7 +19,7 @@ async function main() {
       console.log(symbol, "no data");
       continue;
     }
-    const setup = liveSetup(chart.candles);
+    const setup = evaluateLive(activeStrategy(), company.symbol, chart.candles, Date.now()).setup;
     if (setup.buy) buys += 1;
     console.log(
       symbol.padEnd(6),
