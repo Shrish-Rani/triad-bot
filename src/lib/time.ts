@@ -1,25 +1,30 @@
 const ET = "America/New_York";
 
-export function etParts(ms: number): {
-  year: number;
-  month: number;
-  day: number;
-  key: string;
-} {
+type EtParts = { year: number; month: number; day: number; key: string };
+
+const dateFormat = new Intl.DateTimeFormat("en-US", {
+  timeZone: ET,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+});
+/** Candle timestamps repeat across every symbol and bar grouping; bounded so it cannot grow forever. */
+const partsMemo = new Map<number, EtParts>();
+const MEMO_LIMIT = 50_000;
+
+export function etParts(ms: number): EtParts {
+  const hit = partsMemo.get(ms);
+  if (hit) return { ...hit };
   const parts = Object.fromEntries(
-    new Intl.DateTimeFormat("en-US", {
-      timeZone: ET,
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-    })
-      .formatToParts(new Date(ms))
-      .map((p) => [p.type, p.value]),
+    dateFormat.formatToParts(new Date(ms)).map((p) => [p.type, p.value]),
   );
   const year = Number(parts.year);
   const month = Number(parts.month);
   const day = Number(parts.day);
-  return { year, month, day, key: `${year}-${parts.month}-${parts.day}` };
+  const out = { year, month, day, key: `${year}-${parts.month}-${parts.day}` };
+  if (partsMemo.size >= MEMO_LIMIT) partsMemo.clear();
+  partsMemo.set(ms, out);
+  return { ...out };
 }
 
 /** Monday-start week key in America/New_York. */
