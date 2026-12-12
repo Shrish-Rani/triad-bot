@@ -50,3 +50,7 @@ export function installIntlCache() {
   Patched.supportedLocalesOf = Original.supportedLocalesOf;
   Object.defineProperty(Intl, "DateTimeFormat", { value: Patched, configurable: true, writable: true });
 }
+
+export function uninstallIntlCache() {
+  Object.defineProperty(Intl, "DateTimeFormat", { value: Original, configurable: true, writable: true });
+}

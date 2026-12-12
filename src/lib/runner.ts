@@ -44,9 +44,7 @@ export async function runDesk() {
     const symbols = loadSp500()
       .map((company) => company.symbol)
       .filter((symbol) => symbol !== "LII");
-    for (let i = 0; i < symbols.length; i += 20) {
-      await executeSymbols(symbols.slice(i, i + 20));
-    }
+    await executeSymbols(symbols);
     await saveSnapshot(new Date().toISOString(), true);
   } finally {
     scanning = false;

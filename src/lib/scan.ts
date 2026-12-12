@@ -219,7 +219,8 @@ export async function scanSymbols(symbols: string[]): Promise<Leaderboard> {
 /**
  * Server-only. Opens and closes paper orders under the active strategy. Held tickers are marked
  * and checked for headline exits every scan. Finished-bar strategies fetch a quote only for
- * held tickers and live candidates, and buy only during the regular session.
+ * held tickers and live candidates, and buy only during the regular session of the first
+ * trading day after the bar. Pass the whole universe so same-day candidates are ranked together.
  */
 export async function executeSymbols(symbols: string[]): Promise<void> {
   const wanted = new Set(symbols.map((s) => s.toUpperCase()));
@@ -232,14 +233,27 @@ export async function executeSymbols(symbols: string[]): Promise<void> {
     const lastEntry = entries.get(company.symbol) ?? null;
     let snap = await loadMarket(company, held || strategy.signalBar === "in-progress");
     if (!snap) return null;
-    const live = evaluateLive(strategy, company.symbol, snap.daily, now, lastEntry);
+    let live = evaluateLive(strategy, company.symbol, snap.daily, now, lastEntry);
     if (!held && !live.setup.buy) return null;
-    if (!snap.quote) snap = await loadMarket(company, true);
-    return snap ? { company, snap, live, held } : null;
+    if (!snap.quote) {
+      snap = await loadMarket(company, true);
+      if (!snap) return null;
+      live = evaluateLive(strategy, company.symbol, snap.daily, now, lastEntry);
+      if (!held && !live.setup.buy) return null;
+    }
+    return { company, snap, live, held };
   });
-  for (const item of loaded) {
-    if (!item) continue;
-    const { company, snap, live, held } = item;
+  const ready = loaded.filter((item): item is NonNullable<typeof item> => item != null);
+  // Held lots first so exits free cash, then buys by confidence, lower RSI, then ticker: the
+  // order the backtest used for signals arriving on the same day.
+  ready.sort(
+    (a, b) =>
+      Number(b.held) - Number(a.held) ||
+      b.live.setup.confidence - a.live.setup.confidence ||
+      (a.live.setup.rsi ?? 50) - (b.live.setup.rsi ?? 50) ||
+      a.company.symbol.localeCompare(b.company.symbol),
+  );
+  for (const { company, snap, live, held } of ready) {
     const price = snap.quote?.price ?? snap.daily.at(-1)?.close;
     const priceTime = snap.quote?.time ?? snap.daily.at(-1)?.time ?? now;
     if (price == null) continue;

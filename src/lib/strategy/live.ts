@@ -1,5 +1,6 @@
 import type { LiveSetup, ReplayTrade } from "../live-signal";
 import { etMonthKey, etParts, etWallTime, etWeekKey, formatDayEt } from "../time";
+import { etDate } from "./market-time";
 import type { Candle } from "../types";
 import type { StrategyDef } from "./registry";
 import { evaluateBars, type BarEval, type Timeframe } from "./rules";
@@ -84,6 +85,8 @@ export type LiveEval = {
   barTime: number | null;
   signalBuy: boolean;
   armed: boolean;
+  /** Finished-bar strategies enter only on the first session after the bar, as in the backtest. */
+  entryDay: boolean;
 };
 
 /**
@@ -106,20 +109,25 @@ export function evaluateLive(
     reason: `Not enough ${tf === "week" ? "weekly" : "monthly"} history for ${strategy.label}.`,
   };
   if (!last || last.index + 1 < strategy.rule.minBars) {
-    return { setup: empty, strategyId: strategy.id, barTime: last?.time ?? null, signalBuy: false, armed: true };
+    return { setup: empty, strategyId: strategy.id, barTime: last?.time ?? null, signalBuy: false, armed: true, entryDay: false };
   }
   const stale = strategy.signalBar === "completed" && now - last.time > STALE_MS[tf];
   const armed =
     strategy.reentry === "every" || lastEntryTime == null || recent.some((b) => b.time >= lastEntryTime && !b.buy);
   const signalBuy = last.buy && !stale;
-  const buy = signalBuy && armed;
+  const today = etDate(now);
+  const entryDay =
+    strategy.signalBar === "in-progress" || daily.slice(candles.length).every((c) => etDate(c.time) === today);
+  const buy = signalBuy && armed && entryDay;
   const barNote =
     strategy.signalBar === "completed" ? `Finished ${tf === "week" ? "week" : "month"} ending ${formatDayEt(last.time)}. ` : "";
   const verdict = buy
     ? `${strategy.label} buy.`
-    : signalBuy
+    : signalBuy && !armed
       ? `${strategy.label} signal is still on, but this ticker was already bought in this signal run.`
-      : stale
+      : signalBuy
+        ? `${strategy.label} signal is on. Finished-bar buys happen only on the first session after the bar closes, so this waits for the next bar.`
+        : stale
         ? "The latest finished bar is too old to trade."
         : `No ${strategy.label} buy.`;
   return {
@@ -139,6 +147,7 @@ export function evaluateLive(
     barTime: last.time,
     signalBuy,
     armed,
+    entryDay,
   };
 }
 

@@ -39,7 +39,7 @@ export const STRATEGIES: Record<StrategyId, StrategyDef> = {
     reentry: "episode",
     sizing: CONFIDENCE,
     targetPct: 5,
-    sizingText: describeSizing(CONFIDENCE),
+    sizingText: `Position size: ${describeSizing(CONFIDENCE)}.`,
   },
   "weekly-v1": {
     id: "weekly-v1",
@@ -54,7 +54,7 @@ export const STRATEGIES: Record<StrategyId, StrategyDef> = {
     reentry: "every",
     sizing: CONFIDENCE,
     targetPct: 5,
-    sizingText: describeSizing(CONFIDENCE),
+    sizingText: `Position size: ${describeSizing(CONFIDENCE)}.`,
   },
   "monthly-v1": {
     id: "monthly-v1",
@@ -69,7 +69,7 @@ export const STRATEGIES: Record<StrategyId, StrategyDef> = {
     reentry: "every",
     sizing: CONFIDENCE,
     targetPct: 5,
-    sizingText: describeSizing(CONFIDENCE),
+    sizingText: `Position size: ${describeSizing(CONFIDENCE)}.`,
   },
 };
 
